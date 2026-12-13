@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>SLO houses within 25 minutes</title>
+<meta name="claude:search" content="A sortable table of single-family houses for sale within a 25 minute drive of downtown San Luis Obispo, pulled from Zillow. Shows price per square foot of house and lot, monthly cost, rent estimates, price cuts, sold comps, and an ADU screen. Rows can be starred, a scatter plot compares lot size with price, and clicking a row opens a map and details. Real estate comparison tool.">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: one dense working table first, assumptions strip above it, detail drawer on the right. */
+:root{--bg:#f3f6f6;--panel:#ffffff;--ink:#14262b;--muted:#5a6f75;--line:#d5dfe0;--accent:#0b6e7f;--accent-soft:#dcedf0;--sea:#cfe3ea;--land:#eef1ea;
+--s1:#257de0;--s2:#f47230;--s3:#00b894;
+--good:#1f7a4d;--good-bg:#dff1e6;--warn:#8a5a00;--warn-bg:#f8ecd0;--crit:#a3312b;--crit-bg:#f7dedc;--mute-bg:#e6ebec;
+--display:"Bricolage Grotesque","IBM Plex Sans",system-ui,sans-serif;--body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0f1a1d;--panel:#16252a;--ink:#e4eef0;--muted:#93a8ad;--line:#2a3d43;--accent:#5cc0d1;--accent-soft:#1c3a41;--sea:#12303a;--land:#1b2a27;
+--s1:#338ced;--s2:#e76624;--s3:#00a888;--good:#6fd09b;--good-bg:#173527;--warn:#e9bd62;--warn-bg:#3a2f14;--crit:#f09088;--crit-bg:#402120;--mute-bg:#22343a}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0f1a1d;--panel:#16252a;--ink:#e4eef0;--muted:#93a8ad;--line:#2a3d43;--accent:#5cc0d1;--accent-soft:#1c3a41;--sea:#12303a;--land:#1b2a27;
+--s1:#338ced;--s2:#e76624;--s3:#00a888;--good:#6fd09b;--good-bg:#173527;--warn:#e9bd62;--warn-bg:#3a2f14;--crit:#f09088;--crit-bg:#402120;--mute-bg:#22343a}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 var(--body);padding:20px 16px 48px}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;margin:0}
+a{color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wrap{max-width:1500px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.num{font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<style>
+.head{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:baseline;justify-content:space-between}
+.head h1{font-size:26px;font-weight:700}
+.head p{margin:0;color:var(--muted);max-width:70ch}
+.bar{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-wrap:wrap;gap:12px 18px;align-items:end}
+.bar label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted);font-weight:500}
+.bar input,.bar select{font:inherit;font-size:14px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;min-width:0}
+.bar input[type=number]{width:118px}
+.bar input[type=search]{width:190px}
+.bar .chk input{width:20px;height:20px;margin:6px 0}
+.bar .sep{width:1px;align-self:stretch;background:var(--line)}
+.bar .count{margin-left:auto;font-size:13px;color:var(--muted)}
+</style>
+<header class="head">
+  <h1>Houses within 25 minutes of downtown SLO</h1>
+  <p>Single-family listings from Zillow, pulled December 13, 2026. Click any row for the map and details.</p>
+</header>
+
+<section class="bar" aria-label="Assumptions and filters">
+  <label for="down">Down payment ($)<input id="down" type="number" class="num" min="0" step="10000" value="400000"></label>
+  <label for="rate">Rate (%), 30 yr fixed<input id="rate" type="number" class="num" min="0" step="0.01" value="6.88"></label>
+  <label for="tax">Property tax (%/yr)<input id="tax" type="number" class="num" min="0" step="0.01" value="1.33"></label>
+  <label for="ins">Insurance (%/yr)<input id="ins" type="number" class="num" min="0" step="0.01" value="0.40"></label>
+  <label for="struct">Structure value ($/sqft)<input id="struct" type="number" class="num" min="0" step="25" value="250"></label>
+  <span class="sep" aria-hidden="true"></span>
+  <label for="q">Search address<input id="q" type="search" placeholder="Street or city"></label>
+  <label for="city">Area<select id="city"><option value="">All areas</option></select></label>
+  <label for="maxp">Max price ($)<input id="maxp" type="number" class="num" min="0" step="50000" placeholder="Any"></label>
+  <label for="aduf">ADU screen<select id="aduf"><option value="">Any</option><option>Roomy</option><option>Plausible</option><option>Tight</option><option>Conversion only</option><option>Not allowed now</option><option>Unknown</option></select></label>
+  <label for="stat">Listing status<select id="stat"><option value="">Any</option><option value="cut">Price cut</option><option value="new">Listed 30 days or less</option><option value="old">Listed 90+ days</option><option value="rent">Has rent estimate</option></select></label>
+  <label for="staronly" class="chk"><span>Starred only</span><input id="staronly" type="checkbox"></label>
+  <span class="count num" id="count"></span>
+</section>
+
+<style>
+.tablebox{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:1980px;font-size:14px}
+thead th{position:sticky;top:0;background:var(--panel);text-align:right;font-weight:600;font-size:12px;color:var(--muted);padding:0;border-bottom:1px solid var(--line);white-space:nowrap;vertical-align:bottom}
+thead th.l{text-align:left}
+thead .grp th{padding:8px 10px 0;font-size:11px;letter-spacing:.04em;text-transform:uppercase;border-bottom:0;text-align:center}
+thead .grp th.g{border-left:1px solid var(--line)}
+th button{all:unset;cursor:pointer;display:block;width:100%;padding:8px 10px;box-sizing:border-box}
+th button:hover{color:var(--ink)}
+th[aria-sort] button{color:var(--accent)}
+th[aria-sort="ascending"] button::after{content:" \2191"}
+th[aria-sort="descending"] button::after{content:" \2193"}
+tbody td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+tbody td.l{text-align:left}
+tbody tr{cursor:pointer}
+tbody tr:hover,tbody tr.sel{background:var(--accent-soft)}
+tbody tr:last-child td{border-bottom:0}
+td.g,th.g{border-left:1px solid var(--line)}
+.addr{font-weight:600}
+.sub{color:var(--muted);font-size:12px}
+.tag{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 4px;margin-left:6px;color:var(--muted);font-weight:500}
+.pill{display:inline-block;font-size:12px;font-weight:600;border-radius:999px;padding:2px 9px}
+.p-roomy,.p-plausible{color:var(--good);background:var(--good-bg)}
+.p-tight,.p-conv{color:var(--warn);background:var(--warn-bg)}
+.p-blocked{color:var(--crit);background:var(--crit-bg)}
+.p-unknown{color:var(--muted);background:var(--mute-bg)}
+.dash{color:var(--muted)}
+.tag.cut{color:var(--crit);border-color:var(--crit)}.tag.fresh{color:var(--good);border-color:var(--good)}.tag.old{color:var(--warn);border-color:var(--warn)}
+.star{all:unset;cursor:pointer;font-size:18px;line-height:1;padding:2px 4px;color:var(--muted)}.star.on{color:var(--warn)}
+.pos{color:var(--good);font-weight:600}.neg{color:var(--crit);font-weight:600}
+.zl{font-weight:600;white-space:nowrap}
+</style>
+<div class="tablebox">
+<table id="tbl">
+  <thead>
+    <tr class="grp"><th colspan="7"></th><th colspan="4" class="g">Total cost</th><th colspan="4" class="g">Per month</th><th colspan="2" class="g">Rent, shortlist only</th><th class="g" colspan="2"></th></tr>
+    <tr id="hdr"></tr>
+  </thead>
+  <tbody id="rows"></tbody>
+</table>
+</div>
+
+<style>
+.two{display:grid;grid-template-columns:minmax(0,2fr) minmax(300px,1fr);gap:16px}
+@media (max-width:980px){.two{grid-template-columns:1fr}}
+.scbox{position:relative}
+.scbox canvas{display:block;width:100%}
+.tip{position:absolute;display:none;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px;width:220px;box-shadow:0 4px 14px rgba(0,0,0,.18);z-index:3}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--muted);margin:0 0 8px}
+.legend i{display:inline-block;width:11px;height:11px;margin-right:6px;vertical-align:-1px}
+.mini{border-collapse:collapse;width:100%;min-width:0;font-size:13px}
+.mini th,.mini td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+.mini th{font-size:11px;color:var(--muted);font-weight:600;white-space:normal;vertical-align:bottom}
+.mini .l{text-align:left}
+</style>
+<section class="two">
+  <div class="card">
+    <h2>Lot size against price</h2>
+    <p class="legend"><span><i style="background:var(--s1);border-radius:50%"></i>Roomy or plausible</span><span><i style="background:var(--s2);clip-path:polygon(50% 0,100% 100%,0 100%)"></i>Tight or conversion only</span><span><i style="background:var(--s3)"></i>Not allowed now</span><span>Ring: starred or open. Follows the filters above. Click a point for details.</span></p>
+    <div class="scbox"><canvas id="sc" role="img" aria-label="Scatter plot of lot size against list price for the listings in the table, marked by ADU screen"></canvas><div class="tip" id="tip"></div></div>
+  </div>
+  <div class="card">
+    <h2>List price against sold comps</h2>
+    <div style="overflow-x:auto"><table class="mini"><thead><tr><th class="l">Area</th><th>Sold median $/sqft</th><th>Sold n</th><th>Listed median $/sqft</th><th>Listed n</th><th>List over sold</th></tr></thead><tbody id="comps"></tbody></table></div>
+    <p class="fine" style="margin-top:8px">Sold figures use the 98 recently sold single-family homes Zillow returned with a price and size, out of 3,033 matching the same 25 minute search. Zillow did not give sale dates or say how it picked them, so treat this as a rough benchmark, and thin samples (Oceano, Avila Beach) as noise.</p>
+  </div>
+</section>
+
+<style>
+.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+.card h2{font-size:17px;margin-bottom:8px}
+.card p,.card li{color:var(--ink);font-size:14px}
+.card ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
+.card p{margin:0 0 8px}
+.fine{font-size:12px!important;color:var(--muted)!important}
+</style>
+<section class="notes">
+  <div class="card">
+    <h2>How the numbers are built</h2>
+    <ul>
+      <li><b>$/sqft house</b> is list price divided by living area. <b>$/sqft lot</b> is list price divided by lot area (acres converted at 43,560 sqft). <b>$/bedroom</b> is list price divided by Zillow's bedroom count.</li>
+      <li><b>Monthly</b> is principal and interest on (price minus down payment) over 30 years, plus property tax and homeowners insurance as a percent of price. No HOA dues, PMI, or utilities.</li>
+      <li>The monthly per-sqft and per-bedroom columns divide that monthly figure by house area, lot area, and bedroom count.</li>
+      <li>Tax and insurance defaults are scaled from Zillow's estimate for a $1,000,000 home in San Luis Obispo ($1,109 and $333 per month).</li>
+      <li><b>Land $/sqft after structure</b> subtracts the structure value input times living area from the price, then divides by lot area. It is a way to compare what you pay for dirt. The $250 default is a placeholder, not an appraisal.</li>
+      <li><b>Rent Zestimate</b> is Zillow's monthly rent estimate, pulled for 29 houses under $1,000,000 whose lots screen as Plausible or Roomy. <b>Rent minus monthly</b> compares it with the monthly cost.</li>
+      <li><b>Price cut</b> marks listings Zillow flags as reduced. The days tags come from Zillow's days-on-site filter: 30 or less, or 90 and more. Untagged listings are in between.</li>
+      <li><b>Miles to downtown</b> is straight-line distance, not drive time. Stars are saved in this browser only.</li>
+      <li>Seven rows are builder floor plans or new builds with no lot size on Zillow, so lot columns are blank. One community placeholder with no price was left out.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h2>Rate source and required disclosures</h2>
+    <p>Default rate from Zillow Home Loans LLC (NMLS #10287), an equal housing direct lender: <b>6.88%</b> interest, <b>7.03% APR</b>, 30 year fixed, 1.536 points paid ($9,216), quoted for a $1,000,000 home with $400,000 down and an assumed 720 credit score. Larger loans may price differently.</p>
+    <p class="fine">Zillow Home Loans mortgage interest rates are dependent on a number of factors, including credit score, down payment, and loan term. Interest rates updated daily as of 2AM UTC and includes up to two (2) buydown points of the loan amount on a conforming fixed-rate loan. The actual payment obligation may be greater.</p>
+    <p class="fine">Disclosure: All BuyAbility℠ and related estimates are based on our real-time interest rates from Zillow's affiliate, Zillow Home Loans, a direct mortgage Lender. To learn more about our affiliated relationship <a href="https://www.zillow.com/affiliated-business-arrangement-disclosure/">click here</a>. Zillow Home Loans is an equal housing lender. NMLS#10287.</p>
+    <p class="fine">Assumptions and disclaimers: The interest rates shown are for illustrative purposes and are based on limited inputs provided and reasonable assumptions that were made. Actual rates and APRs depend on underwriting, credit approval, and may change without notice. This is not a commitment to lend. Estimates do not constitute financial, legal, or lending advice.</p>
+  </div>
+  <div class="card">
+    <h2>ADU screen: what it is and is not</h2>
+    <p>The ADU column is a first-pass screen from lot size and jurisdiction. City limits, coastal zone, the Los Osos Groundwater Basin, and county land use category were checked for every listing against <a href="https://gis.slocounty.ca.gov/arcgis/rest/services/Public/opendata/MapServer">County of San Luis Obispo map layers</a> using Zillow's coordinates. Zoning districts inside the four cities, slope, easements, utilities, and existing structures were not checked.</p>
+    <ul>
+      <li><b>State floor.</b> A single-family lot can have a converted ADU, a JADU (up to 500 sqft inside the house), and a new detached ADU together. Local lot coverage, floor area, open space, front setback, and minimum lot size rules cannot block an 800 sqft ADU with 4 ft side and rear setbacks. ADUs of 750 sqft or less are exempt from impact fees. Owner occupancy cannot be required for an ADU. <a href="https://www.hcd.ca.gov/sites/default/files/docs/policy-and-research/adu-handbook-update.pdf">HCD ADU Handbook, March 2026</a> (Gov. Code 66315, 66321, 66323, 66333, 66311.5).</li>
+      <li><b>City of San Luis Obispo.</b> ADUs up to 850 sqft (studio or one bedroom) or 1,000 sqft (two or more bedrooms); up to 1,200 sqft by Director's action, in R-1 only on lots of 12,000 sqft or more. No added parking. <a href="https://sanluisobispo.municipal.codes/Code/17.86.020">SLOMC 17.86.020</a>.</li>
+      <li><b>Unincorporated county.</b> Single-family parcels may have up to 3 ADUs. Will-serve letters are needed for community water and sewer; wells and septic need to pass county tests. ADUs are excluded in the Los Osos Groundwater Basin and the Cambria CSD. All coastal zone ADUs need extra noticing. <a href="https://www.slocounty.ca.gov/departments/planning-building/how-to-apply-for-a-permit-in-unincorporated-slo-co/land-use,-subdivision,-zoning/land-use-permit/land-use-permit/acessory-dwelling-units/standard-adus">County Planning, Standard ADUs</a>.</li>
+      <li><b>Coastal zone.</b> State ADU law applies there but does not lessen Coastal Act protections (Gov. Code 66329), so expect coastal review. 44 of these listings are in the coastal zone: all of Los Osos, most of Avila Beach and Oceano, and parts of Pismo Beach and Grover Beach.</li>
+    </ul>
+  </div>
+</section>
+
+</div>
+
+<style>
+.scrim{position:fixed;inset:0;background:rgba(8,20,24,.45);display:none;z-index:20}
+.scrim.on{display:block}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(620px,100%);background:var(--panel);border-left:1px solid var(--line);z-index:21;transform:translateX(102%);transition:transform .18s ease;display:flex;flex-direction:column}
+.drawer.on{transform:none}
+.dhead{padding:16px 18px 12px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:flex-start;justify-content:space-between}
+.dhead h2{font-size:21px}
+.dhead .sub{font-size:13px}
+.x{font:inherit;font-size:14px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px 10px;cursor:pointer;white-space:nowrap}
+.dbody{padding:16px 18px 28px;overflow-y:auto;display:flex;flex-direction:column;gap:18px}
+.price{font-family:var(--display);font-size:28px;font-weight:700}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+.fact{border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.fact b{display:block;font-size:17px;font-weight:600}
+.fact span{font-size:12px;color:var(--muted)}
+.dsec h3{font-size:15px;margin-bottom:8px}
+.maps{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.maps figure{margin:0}
+.maps canvas{width:100%;height:auto;display:block;border:1px solid var(--line);border-radius:8px}
+.maps figcaption{font-size:12px;color:var(--muted);margin-top:4px}
+.btns{display:flex;flex-wrap:wrap;gap:10px}
+.btn{display:inline-block;text-decoration:none;font-weight:600;font-size:14px;border-radius:8px;padding:9px 14px;border:1px solid var(--accent);color:var(--accent)}
+.btn.primary{background:var(--accent);color:var(--panel)}
+.adul{margin:8px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:6px;font-size:14px}
+.photonote{background:var(--mute-bg);border-radius:8px;padding:10px 12px;font-size:13px;color:var(--muted)}
+@media (max-width:520px){.maps{grid-template-columns:1fr}}
+</style>
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="dtitle" aria-hidden="true">
+  <div class="dhead">
+    <div><h2 id="dtitle"></h2><div class="sub" id="dsub"></div></div>
+    <button class="x" id="close" type="button">Close</button>
+  </div>
+  <div class="dbody">
+    <div class="price num" id="dprice"></div>
+    <div class="facts" id="dfacts"></div>
+    <div class="dsec">
+      <h3>Where it is</h3>
+      <div id="lmap" style="display:none;height:320px;border:1px solid var(--line);border-radius:8px"></div>
+      <div id="sketch"><div class="maps">
+        <figure><canvas id="mapR" width="560" height="460"></canvas><figcaption>Region. Dots are the other listings in this table.</figcaption></figure>
+        <figure><canvas id="mapZ" width="560" height="460"></canvas><figcaption>Close-up, about 2.5 miles across.</figcaption></figure>
+      </div>
+      <p class="fine" style="margin:6px 0 0">Locator sketch drawn from Zillow coordinates. The coastline is approximate and there are no streets. Use the map link below for the real thing.</p></div>
+    </div>
+    <div class="btns">
+      <a class="btn primary" id="zlink" target="_blank" rel="noopener">Photos and full listing on Zillow</a>
+      <a class="btn" id="glink" target="_blank" rel="noopener">Street map and satellite</a>
+    </div>
+    <div class="photonote">Photos are not shown here because the Zillow connector returned no photo links. Use the Zillow button for photos.</div>
+    <div class="dsec">
+      <h3>Cost per square foot</h3>
+      <div class="facts" id="dcost"></div>
+    </div>
+    <div class="dsec">
+      <h3>ADU options <span id="dpill"></span></h3>
+      <div class="sub" id="djuris"></div>
+      <ul class="adul" id="dadu"></ul>
+    </div>
+  </div>
+</aside>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>window.LF=(window.L&&window.L.noConflict)?window.L.noConflict():null;</script>
+<script>
+const RAW = [["1781 Manhattan Ave","Grover Beach","93433",35.118294,-120.609695,2,3,1112,831.0,529000,"homedetails/1781-Manhattan-Ave-Grover-Beach-CA-93433/15436071_zpid","",0,"n",null,"City of Grover Beach",0,0,null,null],["120 Jennifer Ct","Grover Beach","93433",35.107353,-120.6112,2,1,883,3800.0,550000,"homedetails/120-Jennifer-Ct-Grover-Beach-CA-93433/15435862_zpid","",1,"m",null,"City of Grover Beach",0,0,null,null],["576 N 7th St","Grover Beach","93433",35.127117,-120.622,1,1,536,5000.0,575000,"homedetails/576-N-7th-St-Grover-Beach-CA-93433/15432996_zpid","",0,"n",2183,"City of Grover Beach",0,0,null,null],["406 Golden West Pl","Arroyo Grande","93420",35.1126,-120.60431,2,1,827,7000.0,615000,"homedetails/406-Golden-West-Pl-Arroyo-Grande-CA-93420/15450037_zpid","",0,"m",2630,"City of Arroyo Grande",0,0,null,null],["1910 Solana Ct","Grover Beach","93433",35.10739,-120.6082,3,2,1240,3049.2,719999,"homedetails/1910-Solana-Ct-Grover-Beach-CA-93433/15436186_zpid","",1,"m",null,"City of Grover Beach",0,0,null,null],["1981 Brighton Ave","Grover Beach","93433",35.123444,-120.60709,2,2,1193,2607.0,724900,"homedetails/1981-Brighton-Ave-Grover-Beach-CA-93433/15433955_zpid","",0,"n",null,"City of Grover Beach",0,0,null,null],["296 Memphis Belle Way","San Luis Obispo","93401",35.241123,-120.667145,3,2,1169,3759.0,729990,"homedetails/296-Memphis-Belle-Way-San-Luis-Obispo-CA-93401/462133916_zpid","",1,"o",null,"City of San Luis Obispo",0,0,null,null],["3280 Rockview Pl","San Luis Obispo","93401",35.259644,-120.65062,3,1,1272,13625.0,735000,"homedetails/3280-Rockview-Pl-San-Luis-Obispo-CA-93401/15388885_zpid","",0,"m",3865,"City of San Luis Obispo",0,0,null,null],["2240 Beach St","Oceano","93445",35.098885,-120.606636,3,2,1319,7000.0,735000,"homedetails/2240-Beach-St-Oceano-CA-93445/51601994_zpid","",0,"n",3089,null,0,0,"RSF","Oceano URL"],["1452 Ronald Way","Oceano","93445",35.10357,-120.60342,3,2,1210,3474.0,735000,"homedetails/1452-Ronald-Way-Oceano-CA-93445/459862761_zpid","",0,"m",null,null,0,0,"RSF","Oceano URL"],["261 Via La Paz","San Luis Obispo","93401",35.25551,-120.66545,2,3,1341,1742.4,739000,"homedetails/261-Via-La-Paz-San-Luis-Obispo-CA-93401/15429002_zpid","",0,"m",null,"City of San Luis Obispo",0,0,null,null],["115 S Alpine St","Arroyo Grande","93420",35.118835,-120.58876,2,1,827,6952.176,749000,"homedetails/115-S-Alpine-St-Arroyo-Grande-CA-93420/15392667_zpid","",1,"o",2851,"City of Arroyo Grande",0,0,null,null],["1660 13th St","Los Osos","93402",35.32153,-120.82845,2,2,1270,3125.0,749000,"homedetails/1660-13th-St-Los-Osos-CA-93402/15419110_zpid","",0,"n",null,null,1,1,"RSF","Los Osos URL"],["542 Rockaway Ave","Grover Beach","93433",35.12044,-120.62472,3,2,1430,3920.4,749000,"homedetails/542-Rockaway-Ave-Grover-Beach-CA-93433/15433968_zpid","",0,"m",null,"City of Grover Beach",0,0,null,null],["1682 Manhattan Ave","Grover Beach","93433",35.117718,-120.610756,3,3,1762,4356.0,774900,"homedetails/1682-Manhattan-Ave-Grover-Beach-CA-93433/51601956_zpid","",0,"n",null,"City of Grover Beach",0,0,null,null],["1214 Southwood Dr","San Luis Obispo","93401",35.26532,-120.640015,2,2,1529,1530.0,774900,"homedetails/1214-Southwood-Dr-San-Luis-Obispo-CA-93401/89219420_zpid","",0,"m",null,"City of San Luis Obispo",0,0,null,null],["461 Stimson Ave","Pismo Beach","93449",35.141838,-120.63659,2,2,975,4322.0,775000,"homedetails/461-Stimson-Ave-Pismo-Beach-CA-93449/15390755_zpid","",0,"m",null,"City of Pismo Beach",1,0,null,null],["410 S 9th St","Grover Beach","93433",35.118107,-120.62066,4,3,1282,7750.0,775000,"homedetails/410-S-9th-St-Grover-Beach-CA-93433/15434320_zpid","",0,"n",2655,"City of Grover Beach",0,0,null,null],["766 S 6th St","Grover Beach","93433",35.114994,-120.62465,3,2,2340,6204.0,775000,"homedetails/766-S-6th-St-Grover-Beach-CA-93433/15434577_zpid","",0,"n",3523,"City of Grover Beach",1,0,null,null],["1465 Island Ct","Oceano","93445",35.105324,-120.61483,3,2,1255,9275.0,775000,"homedetails/1465-Island-Ct-Oceano-CA-93445/15437665_zpid","",0,"n",3231,null,0,0,"RSF","Oceano URL"],["1625 12th St","Los Osos","93402",35.32196,-120.83028,2,2,1558,3125.0,779900,"homedetails/1625-12th-St-Los-Osos-CA-93402/15419068_zpid","",0,"n",null,null,1,1,"RSF","Los Osos URL"],["1778 Vicente Dr","San Luis Obispo","93405",35.25596,-120.68712,3,2,1040,5400.0,780000,"homedetails/1778-Vicente-Dr-San-Luis-Obispo-CA-93405/15388251_zpid","",0,"m",3460,"City of San Luis Obispo",0,0,null,null],["548 Carmella Dr","Arroyo Grande","93420",35.109173,-120.602295,3,2,1026,5662.8,789000,"homedetails/548-Carmella-Dr-Arroyo-Grande-CA-93420/15450773_zpid","",1,"m",3462,"City of Arroyo Grande",0,0,null,null],["556 Carmella Dr","Arroyo Grande","93420",35.10898,-120.60233,3,2,1026,6098.4,789000,"homedetails/556-Carmella-Dr-Arroyo-Grande-CA-93420/15450774_zpid","",1,"m",3473,"City of Arroyo Grande",0,0,null,null],["575 Carmella Dr","Arroyo Grande","93420",35.10916,-120.60154,4,3,1428,6416.0,795000,"homedetails/575-Carmella-Dr-Arroyo-Grande-CA-93420/15450796_zpid","",0,"o",3611,"City of Arroyo Grande",0,0,null,null],["1447 Baden Ave","Grover Beach","93433",35.113487,-120.61391,3,2,1268,9860.0,799000,"homedetails/1447-Baden-Ave-Grover-Beach-CA-93433/15434938_zpid","",1,"n",3576,"City of Grover Beach",0,0,null,null],["631 Lancaster Dr","Arroyo Grande","93420",35.107765,-120.60251,4,3,2435,6400.0,799000,"homedetails/631-Lancaster-Dr-Arroyo-Grande-CA-93420/15450254_zpid","",0,"n",4306,"City of Arroyo Grande",0,0,null,null],["903 Sandalwood Ave","Arroyo Grande","93420",35.10986,-120.59184,3,2,1556,6333.0,799000,"homedetails/903-Sandalwood-Ave-Arroyo-Grande-CA-93420/15450513_zpid","",0,"m",3506,"City of Arroyo Grande",0,0,null,null],["1155 Stonecrest Dr","Arroyo Grande","93420",35.12652,-120.599815,3,3,1710,6036.0,809000,"homedetails/1155-Stonecrest-Dr-Arroyo-Grande-CA-93420/63166487_zpid","",1,"m",3843,"City of Arroyo Grande",0,0,null,null],["3 Los Verdes Dr","San Luis Obispo","93401",35.242653,-120.67755,3,2,1471,3890.0,827500,"homedetails/3-Los-Verdes-Dr-San-Luis-Obispo-CA-93401/15429481_zpid","",0,"n",null,"City of San Luis Obispo",0,0,null,null],["980 Bluebell Way","San Luis Obispo","93401",35.249138,-120.63748,2,2,1110,1110.0,835000,"homedetails/980-Bluebell-Way-San-Luis-Obispo-CA-93401/15427927_zpid","",0,"n",null,"City of San Luis Obispo",0,0,null,null],["263 N 12th St","Grover Beach","93433",35.123188,-120.61688,3,3,1450,3250.0,835000,"homedetails/263-N-12th-St-Grover-Beach-CA-93433/15433645_zpid","",0,"m",null,"City of Grover Beach",0,0,null,null],["1878 12th St","Los Osos","93402",35.317234,-120.82959,3,2,1192,9375.0,839000,"homedetails/1878-12th-St-Los-Osos-CA-93402/15419618_zpid","",0,"n",null,null,1,1,"RSF","Los Osos URL"],["1154 Fair Oaks Ave","Arroyo Grande","93420",35.113617,-120.598465,3,3,1581,3920.4,839999,"homedetails/1154-Fair-Oaks-Ave-Arroyo-Grande-CA-93420/51602085_zpid","",0,"m",null,"City of Arroyo Grande",0,0,null,null],["1940 Huasna Dr","San Luis Obispo","93405",35.25502,-120.68547,3,2,1646,7000.0,840000,"homedetails/1940-Huasna-Dr-San-Luis-Obispo-CA-93405/15388170_zpid","",0,"n",3909,"City of San Luis Obispo",0,0,null,null],["545 Bello St Unit 6","Pismo Beach","93449",35.141624,-120.63747,2,3,1193,1306.8,849000,"homedetails/545-Bello-St-UNIT-6-Pismo-Beach-CA-93449/79577385_zpid","",1,"m",null,"City of Pismo Beach",1,0,null,null],["1631 Chilton St","Arroyo Grande","93420",35.128555,-120.60605,3,2,1464,9583.2,849900,"homedetails/1631-Chilton-St-Arroyo-Grande-CA-93420/15449074_zpid","",1,"m",3554,"City of Arroyo Grande",0,0,null,null],["341 N 4th St","Grover Beach","93433",35.12473,-120.626686,3,3,1704,3552.0,849999,"homedetails/341-N-4th-St-Grover-Beach-CA-93433/15433373_zpid","",1,"o",null,"City of Grover Beach",1,0,null,null],["280 Tally Ho Rd","Arroyo Grande","93420",35.13103,-120.57252,3,2,1368,12135.0,859000,"homedetails/280-Tally-Ho-Rd-Arroyo-Grande-CA-93420/15393315_zpid","",1,"m",3777,"City of Arroyo Grande",0,0,null,null],["617 Cornwall Ave","Arroyo Grande","93420",35.120235,-120.58937,3,1,1696,6250.0,875000,"homedetails/617-Cornwall-Ave-Arroyo-Grande-CA-93420/15392636_zpid","",0,"o",3175,"City of Arroyo Grande",0,0,null,null],["383 Margarita Ave","San Luis Obispo","93401",35.25598,-120.66251,4,2,1412,5700.0,879000,"homedetails/383-Margarita-Ave-San-Luis-Obispo-CA-93401/15428857_zpid","",0,"n",4280,"City of San Luis Obispo",0,0,null,null],["1239 Coral St","San Luis Obispo","93405",35.25898,-120.68862,3,2,1218,5900.0,885000,"homedetails/1239-Coral-St-San-Luis-Obispo-CA-93405/15388432_zpid","",0,"n",3651,"City of San Luis Obispo",0,0,null,null],["126 Santa Fe Ave","Pismo Beach","93449",35.15666,-120.67155,2,1,768,2680.0,899000,"homedetails/126-Santa-Fe-Ave-Pismo-Beach-CA-93449/15402230_zpid","",0,"n",null,"City of Pismo Beach",1,0,null,null],["864 Willow Ln","Arroyo Grande","93420",35.108864,-120.591125,3,2,1512,7860.0,899900,"homedetails/864-Willow-Ln-Arroyo-Grande-CA-93420/15392746_zpid","",1,"m",3481,"City of Arroyo Grande",0,0,null,null],["508 Starlight Ln","Arroyo Grande","93420",35.110115,-120.5979,3,2,1587,4663.0,899900,"homedetails/508-Starlight-Ln-Arroyo-Grande-CA-93420/15451061_zpid","",0,"m",null,"City of Arroyo Grande",0,0,null,null],["Plan 2, Islay at Avila Ranch","San Luis Obispo","93401",35.23884,-120.671524,3,3,1609,null,899990,"community/islay-at-avila-ranch/465015712_zpid","plan",0,"m",null,"City of San Luis Obispo",0,0,null,null],["1525 Ramona Ave","Grover Beach","93433",35.12252,-120.61234,3,2,1534,3600.0,899999,"homedetails/1525-Ramona-Ave-Grover-Beach-CA-93433/15433828_zpid","",0,"o",null,"City of Grover Beach",0,0,null,null],["827 Trouville Ave","Grover Beach","93433",35.11665,-120.62152,3,2,1743,2623.0,919000,"homedetails/827-Trouville-Ave-Grover-Beach-CA-93433/466627633_zpid","",0,"n",null,"City of Grover Beach",0,0,null,null],["172 N 13th St","Grover Beach","93433",35.122013,-120.61503,4,3,1660,6228.0,925000,"homedetails/172-N-13th-St-Grover-Beach-CA-93433/82788728_zpid","",0,"n",3533,"City of Grover Beach",0,0,null,null],["284 Memphis Belle Way","San Luis Obispo","93401",35.240967,-120.66832,3,3,1609,2747.0,926295,"homedetails/284-Memphis-Belle-Way-San-Luis-Obispo-CA-93401/465050403_zpid","new",0,"n",null,"City of San Luis Obispo",0,0,null,null],["296 N 8th St","Grover Beach","93433",35.122,-120.621,3,2,1469,3370.0,944475,"homedetails/296-N-8th-St-Grover-Beach-CA-93433/15433566_zpid","",0,"o",null,"City of Grover Beach",0,0,null,null],["350 Walnut St","Arroyo Grande","93420",35.113613,-120.597435,3,2,1857,9869.0,949000,"homedetails/350-Walnut-St-Arroyo-Grande-CA-93420/15449737_zpid","",0,"m",3682,"City of Arroyo Grande",0,0,null,null],["1660 15th St","Los Osos","93402",35.32143,-120.82627,4,2,1866,6250.0,950000,"homedetails/1660-15th-St-Los-Osos-CA-93402/15419180_zpid","",0,"m",null,null,1,1,"RSF","Los Osos URL"],["1918 Aspen St","Los Osos","93402",35.316475,-120.85127,3,3,1809,4000.0,969900,"homedetails/1918-Aspen-St-Los-Osos-CA-93402/15445726_zpid","",1,"m",null,null,1,1,"RSF","Los Osos URL"],["590 Skyline Dr","Los Osos","93402",35.316036,-120.84335,3,2,1470,8450.0,970000,"homedetails/590-Skyline-Dr-Los-Osos-CA-93402/63166438_zpid","",0,"o",null,null,1,1,"RSF","Los Osos URL"],["2240 Bayview Heights Dr","Los Osos","93402",35.31009,-120.833435,3,2,2165,6600.0,975000,"homedetails/2240-Bayview-Heights-Dr-Los-Osos-CA-93402/15446987_zpid","",0,"m",null,null,1,1,"RSF","Los Osos URL"],["Islay Plan 3, Estero at Avila Ranch","San Luis Obispo","93401",35.23884,-120.671524,3,3,1708,null,979990,"community/estero-at-avila-ranch/465015724_zpid","plan",0,"n",null,"City of San Luis Obispo",0,0,null,null],["1105 Leff St","San Luis Obispo","93401",35.277683,-120.6551,2,1,800,3502.0,995000,"homedetails/1105-Leff-St-San-Luis-Obispo-CA-93401/15386258_zpid","",0,"m",null,"City of San Luis Obispo",0,0,null,null],["1974 San Luis Ranch Rd","San Luis Obispo","93405",35.25726,-120.67868,4,4,1869,2400.0,998000,"homedetails/1974-San-Luis-Ranch-Rd-San-Luis-Obispo-CA-93405/338132159_zpid","",0,"o",null,"City of San Luis Obispo",0,0,null,null],["577 Princeton Pl","San Luis Obispo","93405",35.29997,-120.67966,5,2,2168,8400.0,998500,"homedetails/577-Princeton-Pl-San-Luis-Obispo-CA-93405/15427272_zpid","",0,"o",7389,"City of San Luis Obispo",0,0,null,null],["907 N 5th St","Grover Beach","93433",35.131226,-120.6224,3,3,2071,6009.0,999000,"homedetails/907-N-5th-St-Grover-Beach-CA-93433/15435145_zpid","",0,"n",4136,"City of Grover Beach",1,0,null,null],["1150-1154 Pacific Blvd","Oceano","93445",35.109352,-120.62458,4,4,1942,6000.0,999000,"homedetails/1150-1154-Pacific-Blvd-Oceano-CA-93445/463969051_zpid","",1,"o",2570,null,1,0,"RMF","Oceano URL-LCP"],["245 Kitty Hawk Ct","San Luis Obispo","93401",35.23957,-120.66875,3,3,1708,3802.0,999074,"homedetails/245-Kitty-Hawk-Ct-San-Luis-Obispo-CA-93401/466374338_zpid","",0,"m",null,"City of San Luis Obispo",0,0,null,null],["1411-1415 San Luis Dr","San Luis Obispo","93401",35.280983,-120.65167,4,2,1284,14843.0,1000000,"homedetails/1411-1415-San-Luis-Dr-San-Luis-Obispo-CA-93401/463400642_zpid","",0,"o",4906,"City of San Luis Obispo",0,0,null,null],["Plan 1, Estero at Avila Ranch","San Luis Obispo","93401",35.23884,-120.671524,3,3,1811,null,1014990,"community/estero-at-avila-ranch/465015721_zpid","plan",0,"m",null,"City of San Luis Obispo",0,0,null,null],["Plan 2, Estero at Avila Ranch","San Luis Obispo","93401",35.23884,-120.671524,3,3,1900,null,1049990,"community/estero-at-avila-ranch/465015723_zpid","plan",0,"m",null,"City of San Luis Obispo",0,0,null,null],["351 Esparto Ave","Pismo Beach","93449",35.154385,-120.67337,2,1,824,4050.0,1050000,"homedetails/351-Esparto-Ave-Pismo-Beach-CA-93449/15402207_zpid","",0,"o",null,"City of Pismo Beach",1,0,null,null],["1689 5th St","Los Osos","93402",35.320995,-120.838005,3,3,1920,6250.0,1050000,"homedetails/1689-5th-St-Los-Osos-CA-93402/15418904_zpid","",1,"m",null,null,1,1,"RSF","Los Osos URL"],["111 Norma Ln","Grover Beach","93433",35.12672,-120.60992,4,2,2014,9176.0,1050000,"homedetails/111-Norma-Ln-Grover-Beach-CA-93433/466268341_zpid","",1,"m",null,"City of Grover Beach",0,0,null,null],["213 Kitty Hawk Ct","San Luis Obispo","93401",35.239906,-120.6698,3,3,1811,3749.0,1051306,"homedetails/213-Kitty-Hawk-Ct-San-Luis-Obispo-CA-93401/464154693_zpid","new",0,"o",null,"City of San Luis Obispo",0,0,null,null],["261 Memphis Belle Way","San Luis Obispo","93401",35.240566,-120.66846,3,3,1900,null,1071946,"homedetails/261-Memphis-Belle-Way-San-Luis-Obispo-CA-93401/466320987_zpid","new",0,"m",null,"City of San Luis Obispo",0,0,null,null],["270 Memphis Belle Way","San Luis Obispo","93401",35.240818,-120.66783,3,3,1900,4020.0,1074768,"homedetails/270-Memphis-Belle-Way-San-Luis-Obispo-CA-93401/466307301_zpid","new",0,"m",null,"City of San Luis Obispo",0,0,null,null],["Plan 3, Estero at Avila Ranch","San Luis Obispo","93401",35.23884,-120.671524,3,3,2066,null,1074990,"community/estero-at-avila-ranch/465015715_zpid","plan",0,"m",null,"City of San Luis Obispo",0,0,null,null],["304 Luneta Dr","San Luis Obispo","93405",35.291553,-120.67956,3,2,1112,8450.0,1075000,"homedetails/304-Luneta-Dr-San-Luis-Obispo-CA-93405/15427374_zpid","",1,"m",null,"City of San Luis Obispo",0,0,null,null],["220 Capistrano Ave","Pismo Beach","93449",35.156517,-120.673676,2,1,900,2400.0,1090000,"homedetails/220-Capistrano-Ave-Pismo-Beach-CA-93449/15402092_zpid","",0,"m",null,"City of Pismo Beach",1,0,null,null],["901 Visalia St","Pismo Beach","93449",35.150494,-120.638466,3,2,1636,5000.0,1095000,"homedetails/901-Visalia-St-Pismo-Beach-CA-93449/15391116_zpid","",1,"o",null,"City of Pismo Beach",0,0,null,null],["415 Dixson St","Arroyo Grande","93420",35.112343,-120.60625,4,3,2299,5227.2,1095000,"homedetails/415-Dixson-St-Arroyo-Grande-CA-93420/79574139_zpid","",1,"m",null,"City of Arroyo Grande",0,0,null,null],["235 Kitty Hawk Ct","San Luis Obispo","93401",35.239746,-120.66894,3,3,2066,3591.0,1096758,"homedetails/235-Kitty-Hawk-Ct-San-Luis-Obispo-CA-93401/464329306_zpid","new",0,"m",null,"City of San Luis Obispo",0,0,null,null],["1142 Pasadena Dr","Los Osos","93402",35.33097,-120.842735,2,3,1463,4837.0,1098000,"homedetails/1142-Pasadena-Dr-Los-Osos-CA-93402/54650339_zpid","",0,"n",null,null,1,1,"RSF","Los Osos URL"],["272 Memphis Belle Way","San Luis Obispo","93401",35.240986,-120.66786,4,3,2066,3891.0,1103392,"homedetails/272-Memphis-Belle-Way-San-Luis-Obispo-CA-93401/465587511_zpid","new",0,"m",null,"City of San Luis Obispo",0,0,null,null],["215 Kitty Hawk Ct","San Luis Obispo","93401",35.23974,-120.669815,3,3,2066,3491.0,1107032,"homedetails/215-Kitty-Hawk-Ct-San-Luis-Obispo-CA-93401/464154741_zpid","new",0,"o",null,"City of San Luis Obispo",0,0,null,null],["221 Le Point St","Arroyo Grande","93420",35.12557,-120.57785,3,2,1345,6400.0,1125000,"homedetails/221-Le-Point-St-Arroyo-Grande-CA-93420/15393401_zpid","",0,"m",null,"City of Arroyo Grande",0,0,null,null],["302 S Mason St","Arroyo Grande","93420",35.12158,-120.574715,4,3,1670,6534.0,1125000,"homedetails/302-S-Mason-St-Arroyo-Grande-CA-93420/15394130_zpid","",0,"n",null,"City of Arroyo Grande",0,0,null,null],["133 N Tassajara Dr","San Luis Obispo","93405",35.294483,-120.67775,3,3,1694,5251.0,1149000,"homedetails/133-N-Tassajara-Dr-San-Luis-Obispo-CA-93405/15426760_zpid","",0,"o",null,"City of San Luis Obispo",0,0,null,null],["363 N 5th St","Grover Beach","93433",35.125072,-120.62529,3,2,1799,7500.0,1149000,"homedetails/363-N-5th-St-Grover-Beach-CA-93433/15433397_zpid","",0,"o",null,"City of Grover Beach",0,0,null,null],["Plan 4, Estero at Avila Ranch","San Luis Obispo","93401",35.23884,-120.671524,3,3,2273,null,1184990,"community/estero-at-avila-ranch/465015717_zpid","plan",0,"m",null,"City of San Luis Obispo",0,0,null,null],["1733 Farrier Ct","San Luis Obispo","93405",35.253468,-120.692795,3,4,2197,6337.0,1190000,"homedetails/1733-Farrier-Ct-San-Luis-Obispo-CA-93405/61205339_zpid","",1,"o",null,"City of San Luis Obispo",0,0,null,null],["68 Verde Dr","San Luis Obispo","93405",35.292133,-120.67621,3,2,1176,6499.0,1195000,"homedetails/68-Verde-Dr-San-Luis-Obispo-CA-93405/15427694_zpid","",0,"n",null,"City of San Luis Obispo",0,0,null,null],["873 Escuela Ct","San Luis Obispo","93405",35.266445,-120.70024,4,3,1573,8657.0,1199000,"homedetails/873-Escuela-Ct-San-Luis-Obispo-CA-93405/15387683_zpid","",0,"o",null,"City of San Luis Obispo",0,0,null,null],["2061 Ward St","San Luis Obispo","93401",35.271595,-120.66029,3,2,1200,7103.0,1199900,"homedetails/2061-Ward-St-San-Luis-Obispo-CA-93401/15387226_zpid","",0,"o",null,"City of San Luis Obispo",0,0,null,null],["1671 Pereira Dr","San Luis Obispo","93405",35.25607,-120.68897,3,2,1576,11325.6,1200000,"homedetails/1671-Pereira-Dr-San-Luis-Obispo-CA-93405/15388326_zpid","",1,"m",null,"City of San Luis Obispo",0,0,null,null],["2201 Humboldt St","Los Osos","93402",35.31341,-120.85849,4,3,2043,7353.0,1200000,"homedetails/2201-Humboldt-St-Los-Osos-CA-93402/15447186_zpid","",0,"m",null,null,1,1,"RSF","Los Osos URL"],["43 Buena Vista Ave","San Luis Obispo","93405",35.294235,-120.645615,3,3,2233,6800.0,1214000,"homedetails/43-Buena-Vista-Ave-San-Luis-Obispo-CA-93405/15426129_zpid","",1,"m",null,"City of San Luis Obispo",0,0,null,null],["243 Kitty Hawk Ct","San Luis Obispo","93401",35.239742,-120.668755,4,3,2273,3591.0,1225208,"homedetails/243-Kitty-Hawk-Ct-San-Luis-Obispo-CA-93401/462285012_zpid","new",0,"o",null,"City of San Luis Obispo",0,0,null,null],["183 Colina St","Arroyo Grande","93420",35.131264,-120.57784,5,3,2454,11840.0,1250000,"homedetails/183-Colina-St-Arroyo-Grande-CA-93420/15393333_zpid","",0,"m",null,"City of Arroyo Grande",0,0,null,null],["2405 Tierra Dr","Los Osos","93402",35.30716,-120.82692,5,3,2391,10101.0,1250000,"homedetails/2405-Tierra-Dr-Los-Osos-CA-93402/15447569_zpid","",0,"n",null,null,1,1,"RSF","Los Osos URL"],["263 Bridge St","San Luis Obispo","93401",35.26665,-120.66669,3,3,2094,5343.0,1250000,"homedetails/263-Bridge-St-San-Luis-Obispo-CA-93401/124746021_zpid","",0,"m",null,"City of San Luis Obispo",0,0,null,null],["2599 Helena St","San Luis Obispo","93401",35.268642,-120.64709,4,2,1341,6089.0,1275000,"homedetails/2599-Helena-St-San-Luis-Obispo-CA-93401/15389221_zpid","",0,"o",null,"City of San Luis Obispo",0,0,null,null],["2282 Exposition Dr","San Luis Obispo","93401",35.26713,-120.664215,3,2,1784,6000.0,1295000,"homedetails/2282-Exposition-Dr-San-Luis-Obispo-CA-93401/15387418_zpid","",0,"n",null,"City of San Luis Obispo",0,0,null,null],["123 Ramona Dr","San Luis Obispo","93405",35.29243,-120.68528,4,3,2180,6190.0,1295000,"homedetails/123-Ramona-Dr-San-Luis-Obispo-CA-93405/15426998_zpid","",0,"o",null,"City of San Luis Obispo",0,0,null,null],["147 Ruth Ann Way","Arroyo Grande","93420",35.12143,-120.60295,4,3,2535,11000.0,1299000,"homedetails/147-Ruth-Ann-Way-Arroyo-Grande-CA-93420/15449332_zpid","",0,"n",null,"City of Arroyo Grande",0,0,null,null],["341 Juanita Ave","Oceano","93445",35.104492,-120.62907,3,2,1997,3000.0,1299000,"homedetails/341-Juanita-Ave-Oceano-CA-93445/15436301_zpid","",0,"n",null,null,1,0,"RMF","Oceano URL-LCP"],["550 Vine St","Los Osos","93402",35.319866,-120.84408,3,3,2327,4000.0,1325000,"homedetails/550-Vine-St-Los-Osos-CA-93402/15445495_zpid","",0,"o",null,null,1,1,"RSF","Los Osos URL"],["523 Branch St","San Luis Obispo","93401",35.269974,-120.66062,5,3,2816,8980.0,1345000,"homedetails/523-Branch-St-San-Luis-Obispo-CA-93401/15387259_zpid","",0,"o",null,"City of San Luis Obispo",0,0,null,null],["1485 Del Mar Ave","Grover Beach","93433",35.10818,-120.614235,4,3,2465,6098.4,1349000,"homedetails/1485-Del-Mar-Ave-Grover-Beach-CA-93433/15435600_zpid","",0,"o",null,"City of Grover Beach",0,0,null,null],["158 Seacliff Dr","Pismo Beach","93449",35.160397,-120.68543,4,3,1589,6060.0,1349000,"homedetails/158-Seacliff-Dr-Pismo-Beach-CA-93449/15402693_zpid","",0,"n",null,"City of Pismo Beach",1,0,null,null],["298 Ramona Dr","San Luis Obispo","93405",35.293118,-120.68006,5,2,1736,6970.0,1350000,"homedetails/298-Ramona-Dr-San-Luis-Obispo-CA-93405/15426142_zpid","",0,"n",null,"City of San Luis Obispo",0,0,null,null],["1820 Pecho Rd","Los Osos","93402",35.318275,-120.85191,3,2,1911,4000.0,1375000,"homedetails/1820-Pecho-Rd-Los-Osos-CA-93402/15445512_zpid","",0,"m",null,null,1,1,"RSF","Los Osos URL"],["107 Seacliff Dr","Pismo Beach","93449",35.162502,-120.685135,2,2,1852,1742.0,1379000,"homedetails/107-Seacliff-Dr-Pismo-Beach-CA-93449/15402707_zpid","",1,"m",null,"City of Pismo Beach",1,0,null,null],["1200 Bay Oaks Dr","Los Osos","93402",35.30919,-120.82852,3,2,1909,9000.0,1388000,"homedetails/1200-Bay-Oaks-Dr-Los-Osos-CA-93402/63166441_zpid","",0,"n",null,null,1,1,"RSF","Los Osos URL"],["895 Lincoln Ave","San Luis Obispo","93405",35.28518,-120.66719,5,2,1480,8822.0,1395000,"homedetails/895-Lincoln-Ave-San-Luis-Obispo-CA-93405/15385355_zpid","",0,"n",null,"City of San Luis Obispo",0,0,null,null],["316 Sandpiper Ln","Oceano","93445",35.103333,-120.629486,3,2,1874,3000.0,1399000,"homedetails/316-Sandpiper-Ln-Oceano-CA-93445/15436438_zpid","",1,"o",null,null,1,0,"RMF","Oceano URL-LCP"],["429 Gularte Rd","Arroyo Grande","93420",35.133415,-120.564285,3,3,2539,9583.2,1399000,"homedetails/429-Gularte-Rd-Arroyo-Grande-CA-93420/15394789_zpid","",0,"m",null,"City of Arroyo Grande",0,0,null,null],["342 Tresana Ln","San Luis Obispo","93401",35.25875,-120.66317,4,3,2281,5688.0,1445000,"homedetails/342-Tresana-Ln-San-Luis-Obispo-CA-93401/245537602_zpid","",1,"m",null,"City of San Luis Obispo",0,0,null,null],["590 Rosemary Ln","Arroyo Grande","93420",35.136528,-120.58743,4,3,2761,10454.0,1449000,"homedetails/590-Rosemary-Ln-Arroyo-Grande-CA-93420/51600881_zpid","",1,"m",null,"City of Arroyo Grande",0,0,null,null],["1607 Costa Del Sol","Pismo Beach","93449",35.16013,-120.67416,4,3,1826,5637.0,1449000,"homedetails/1607-Costa-Del-Sol-Pismo-Beach-CA-93449/15401360_zpid","",1,"o",null,"City of Pismo Beach",1,0,null,null],["1300 Kentwood Dr","San Luis Obispo","93401",35.263374,-120.6382,3,3,2050,8400.0,1450000,"homedetails/1300-Kentwood-Dr-San-Luis-Obispo-CA-93401/15389166_zpid","",0,"m",null,"City of San Luis Obispo",0,0,null,null],["611 Los Osos Valley Rd","Los Osos","93402",35.31227,-120.84254,5,3,3200,10300.0,1465000,"homedetails/611-Los-Osos-Valley-Rd-Los-Osos-CA-93402/15445274_zpid","",0,"o",null,null,1,1,"RSF","Los Osos URL"],["1602 Sydney St","San Luis Obispo","93401",35.271843,-120.643845,5,5,2519,7405.2,1490000,"homedetails/1602-Sydney-St-San-Luis-Obispo-CA-93401/15386994_zpid","",1,"m",null,"City of San Luis Obispo",0,0,null,null],["981 Stratford St","Pismo Beach","93449",35.148834,-120.64148,3,4,2008,5000.0,1495000,"homedetails/981-Stratford-St-Pismo-Beach-CA-93449/15390427_zpid","",0,"m",null,"City of Pismo Beach",1,0,null,null],["250 Castaic Ave","Pismo Beach","93449",35.155006,-120.67202,2,2,1501,4050.0,1499000,"homedetails/250-Castaic-Ave-Pismo-Beach-CA-93449/15402287_zpid","",1,"o",null,"City of Pismo Beach",1,0,null,null],["90 Palomar Ave","San Luis Obispo","93405",35.290905,-120.67366,3,2,2140,6000.0,1500000,"homedetails/90-Palomar-Ave-San-Luis-Obispo-CA-93405/15427827_zpid","",0,"m",null,"City of San Luis Obispo",0,0,null,null],["367 Haven Ct","Arroyo Grande","93420",35.11912,-120.57175,4,3,2702,5925.0,1549000,"homedetails/367-Haven-Ct-Arroyo-Grande-CA-93420/325556294_zpid","",1,"o",null,"City of Arroyo Grande",0,0,null,null],["794 Cardinal Ct","Arroyo Grande","93420",35.137093,-120.60355,4,3,3000,7150.0,1549000,"homedetails/794-Cardinal-Ct-Arroyo-Grande-CA-93420/15394461_zpid","",0,"m",null,"City of Arroyo Grande",0,0,null,null],["6165 Kestrel Ln","Avila Beach","93424",35.197517,-120.7214,3,3,2107,4080.0,1580000,"homedetails/6165-Kestrel-Ln-Avila-Beach-CA-93424/15449009_zpid","",0,"m",null,null,0,0,"RS","Avila Beach URL"],["264 Cobble Creek Way","Arroyo Grande","93420",35.133095,-120.57033,5,4,2634,16437.0,1595000,"homedetails/264-Cobble-Creek-Way-Arroyo-Grande-CA-93420/462927348_zpid","",1,"o",null,"City of Arroyo Grande",0,0,null,null],["136 Cerro Ct","San Luis Obispo","93405",35.294724,-120.6859,4,4,2412,7144.0,1595000,"homedetails/136-Cerro-Ct-San-Luis-Obispo-CA-93405/15426832_zpid","",1,"m",null,"City of San Luis Obispo",0,0,null,null],["390 Esparto Ave","Pismo Beach","93449",35.153904,-120.67415,3,2,1865,1865.0,1600000,"homedetails/390-Esparto-Ave-Pismo-Beach-CA-93449/15402185_zpid","",0,"m",null,"City of Pismo Beach",1,0,null,null],["615 Grove St","San Luis Obispo","93401",35.29064,-120.6565,3,3,1748,6098.0,1600000,"homedetails/615-Grove-St-San-Luis-Obispo-CA-93401/15384922_zpid","",0,"o",null,"City of San Luis Obispo",0,0,null,null],["1136 E Grand Ave","Arroyo Grande","93420",35.120323,-120.59729,4,3,2288,40127.0,1650000,"homedetails/1136-E-Grand-Ave-Arroyo-Grande-CA-93420/82952782_zpid","",0,"o",null,"City of Arroyo Grande",0,0,null,null],["60 La Garza","Pismo Beach","93449",35.14052,-120.62352,4,4,2556,9499.0,1675000,"homedetails/60-La-Garza-Pismo-Beach-CA-93449/15391884_zpid","",0,"m",null,"City of Pismo Beach",0,0,null,null],["2021 Skylark Ln","San Luis Obispo","93401",35.278805,-120.64658,4,3,2399,10624.0,1675000,"homedetails/2021-Skylark-Ln-San-Luis-Obispo-CA-93401/15386413_zpid","",0,"o",null,"City of San Luis Obispo",0,0,null,null],["456 Squire Canyon Rd","San Luis Obispo","93401",35.192127,-120.673004,3,3,2049,290545.2,1679000,"homedetails/456-Squire-Canyon-Rd-San-Luis-Obispo-CA-93401/15448766_zpid","",1,"m",null,null,0,0,"RS","Rural San Luis Bay-Inland N"],["118 Cuyama Ave","Pismo Beach","93449",35.15855,-120.67602,3,2,1086,4750.0,1695000,"homedetails/118-Cuyama-Ave-Pismo-Beach-CA-93449/15401905_zpid","",0,"n",null,"City of Pismo Beach",1,0,null,null],["6600 Valle Verde Ln","San Luis Obispo","93405",35.192486,-120.70176,3,3,2485,16972.0,1699000,"homedetails/6600-Valle-Verde-Ln-San-Luis-Obispo-CA-93405/463371006_zpid","",0,"o",null,null,0,0,"RS","Avila Beach URL"],["1174 Longview Ave","Pismo Beach","93449",35.15377,-120.636185,3,2,1982,5000.0,1749000,"homedetails/1174-Longview-Ave-Pismo-Beach-CA-93449/15391008_zpid","",0,"o",null,"City of Pismo Beach",0,0,null,null],["273 Mercedes Ln","Arroyo Grande","93420",35.127605,-120.582886,4,2,2492,20038.0,1750000,"homedetails/273-Mercedes-Ln-Arroyo-Grande-CA-93420/15393201_zpid","",1,"m",null,"City of Arroyo Grande",0,0,null,null],["1665 Corbett Highlands Pl","Arroyo Grande","93420",35.17806,-120.56411,4,3,2580,204732.0,1799000,"homedetails/1665-Corbett-Highlands-Pl-Arroyo-Grande-CA-93420/15422302_zpid","",0,"o",null,null,0,0,"RR","Rural San Luis Bay-Inland S"],["4008 Hillside Dr","San Luis Obispo","93401",35.25425,-120.63371,4,4,2584,4438.0,1820000,"homedetails/4008-Hillside-Dr-San-Luis-Obispo-CA-93401/300302112_zpid","",0,"n",null,"City of San Luis Obispo",0,0,null,null],["1309 Costa Brava","Pismo Beach","93449",35.1589,-120.66926,3,3,1802,5027.0,1849900,"homedetails/1309-Costa-Brava-Pismo-Beach-CA-93449/112776876_zpid","",0,"o",null,"City of Pismo Beach",1,0,null,null],["453 N 13th St","Grover Beach","93433",35.125797,-120.615204,7,5,3500,5062.0,1857000,"homedetails/453-N-13th-St-Grover-Beach-CA-93433/300302327_zpid","",1,"o",null,"City of Grover Beach",0,0,null,null],["204 Princessa Ln","Pismo Beach","93449",35.14452,-120.6271,4,4,2579,5227.0,1895000,"homedetails/204-Princessa-Ln-Pismo-Beach-CA-93449/108255439_zpid","",0,"o",null,"City of Pismo Beach",0,0,null,null],["385 Squire Canyon Rd","San Luis Obispo","93401",35.193474,-120.67518,4,3,2739,135471.6,1895000,"homedetails/385-Squire-Canyon-Rd-San-Luis-Obispo-CA-93401/15448781_zpid","",0,"o",null,null,0,0,"RS","Rural San Luis Bay-Inland N"],["2745 Foxen Canyon Ln","Avila Beach","93424",35.196934,-120.73123,3,3,2138,4795.0,1985000,"homedetails/2745-Foxen-Canyon-Ln-Avila-Beach-CA-93424/54650740_zpid","",0,"m",null,null,0,0,"RS","Avila Beach URL"],["2060 McCollum St","San Luis Obispo","93405",35.294437,-120.64977,3,4,2392,6750.0,1986000,"homedetails/2060-McCollum-St-San-Luis-Obispo-CA-93405/15426056_zpid","",0,"n",null,"City of San Luis Obispo",0,0,null,null],["2732 Barcelona St","Pismo Beach","93449",35.163788,-120.68431,3,4,2822,5804.0,1995000,"homedetails/2732-Barcelona-St-Pismo-Beach-CA-93449/112770490_zpid","",0,"o",null,"City of Pismo Beach",1,0,null,null],["2245 San Luis Dr","San Luis Obispo","93401",35.291927,-120.64408,3,3,1985,11326.0,1995000,"homedetails/2245-San-Luis-Dr-San-Luis-Obispo-CA-93401/97293170_zpid","",0,"n",null,"City of San Luis Obispo",0,0,null,null],["106 Silver Shls","Pismo Beach","93449",35.16884,-120.69293,3,3,2543,6026.0,1999000,"homedetails/106-Silver-Shls-Pismo-Beach-CA-93449/466321880_zpid","",1,"m",null,"City of Pismo Beach",1,0,null,null],["539 Palos Secos","Arroyo Grande","93420",35.1325,-120.59409,4,4,3763,44431.2,1999000,"homedetails/539-Palos-Secos-Arroyo-Grande-CA-93420/69023400_zpid","",1,"m",null,"City of Arroyo Grande",0,0,null,null],["5781 Glenview Ln","San Luis Obispo","93401",35.220333,-120.62087,5,6,4204,43560.0,1999500,"homedetails/5781-Glenview-Ln-San-Luis-Obispo-CA-93401/15422655_zpid","",1,"o",null,null,0,0,"RS","Los Ranchos-Edna VRL"],["1021 Canyon Ln","Pismo Beach","93449",35.1529,-120.63222,3,3,1924,4238.0,2195000,"homedetails/1021-Canyon-Ln-Pismo-Beach-CA-93449/2059111393_zpid","",0,"o",null,null,0,0,"City","Pismo Beach"],["335 San Miguel Ave","San Luis Obispo","93405",35.29378,-120.64803,5,4,3049,11345.0,2245000,"homedetails/335-San-Miguel-Ave-San-Luis-Obispo-CA-93405/15426099_zpid","",1,"o",null,"City of San Luis Obispo",0,0,null,null],["3038 Bahia Ct","San Luis Obispo","93401",35.270405,-120.636696,3,3,2731,9300.06,2250000,"homedetails/3038-Bahia-Ct-San-Luis-Obispo-CA-93401/15389105_zpid","",0,"n",null,"City of San Luis Obispo",0,0,null,null],["2839 Avila Bch","Avila Beach","93424",35.181732,-120.73306,4,4,2318,2419.0,2299000,"homedetails/2839-Avila-Bch-Avila-Beach-CA-93424/463121949_zpid","",0,"o",null,null,1,0,"RMF","Avila Beach URL-LCP"],["979 Noyes Rd","Arroyo Grande","93420",35.148937,-120.59188,4,3,2212,1166972.4,2300000,"homedetails/979-Noyes-Rd-Arroyo-Grande-CA-93420/15422591_zpid","",0,"o",null,null,0,0,"RS","Rural San Luis Bay-Inland S"],["111 Vista Dr","Arroyo Grande","93420",35.138645,-120.595146,4,3,3798,17415.0,2399000,"homedetails/111-Vista-Dr-Arroyo-Grande-CA-93420/15394906_zpid","",0,"n",null,"City of Arroyo Grande",0,0,null,null],["452 Higuera St","San Luis Obispo","93401",35.276337,-120.66894,10,4,4266,25700.4,2495000,"homedetails/452-Higuera-St-San-Luis-Obispo-CA-93401/82963353_zpid","",0,"o",null,"City of San Luis Obispo",0,0,null,null],["1839 Strand Way","Oceano","93445",35.10079,-120.628914,3,2,1850,3000.0,2495000,"homedetails/1839-Strand-Way-Oceano-CA-93445/15436498_zpid","",0,"o",null,null,1,0,"RMF","Oceano URL-LCP"],["2845 Avila Bch","Avila Beach","93424",35.181576,-120.73316,4,4,2262,2948.0,2499000,"homedetails/2845-Avila-Bch-Avila-Beach-CA-93424/456981171_zpid","",0,"m",null,null,1,0,"RMF","Avila Beach URL-LCP"],["2855 Avila Beach Dr","Avila Beach","93424",35.18149,-120.73333,4,4,2262,3000.0,2500000,"homedetails/2855-Avila-Beach-Dr-Avila-Beach-CA-93424/464447853_zpid","",0,"n",null,null,1,0,"RMF","Avila Beach URL-LCP"],["1145 Calle Cordoniz Rd","Los Osos","93402",35.30203,-120.82839,6,5,4496,52707.6,2500000,"homedetails/1145-Calle-Cordoniz-Rd-Los-Osos-CA-93402/15446695_zpid","",1,"o",null,null,1,1,"RSF","Los Osos URL"],["2387 Carpenter Canyon Rd","San Luis Obispo","93401",35.18907,-120.60401,4,4,3523,871200.0,2575000,"homedetails/2387-Carpenter-Canyon-Rd-San-Luis-Obispo-CA-93401/15422147_zpid","",1,"o",null,null,0,0,"AG","Rural San Luis Obispo S"],["960 Buck Ridge Ln","Arroyo Grande","93420",35.153175,-120.577286,7,5,3802,120661.2,2595000,"homedetails/960-Buck-Ridge-Ln-Arroyo-Grande-CA-93420/15422271_zpid","",0,"n",null,null,0,0,"RS","Rural San Luis Bay-Inland S"],["1301 Los Osos Valley Rd","Los Osos","93402",35.30976,-120.82695,3,6,2781,60548.4,2850000,"homedetails/1301-Los-Osos-Valley-Rd-Los-Osos-CA-93402/82952126_zpid","",0,"o",null,null,1,1,"CR","Los Osos URL"],["5435 Shooting Star Ln","Avila Beach","93424",35.20031,-120.733345,3,4,2812,5246.0,2870000,"homedetails/5435-Shooting-Star-Ln-Avila-Beach-CA-93424/108251255_zpid","",0,"m",null,null,0,0,"RS","Avila Beach URL"],["449 Quail Hill Ln","Arroyo Grande","93420",35.149426,-120.58895,8,6,6130,142876.8,2899999,"homedetails/449-Quail-Hill-Ln-Arroyo-Grande-CA-93420/15422535_zpid","",0,"o",null,null,0,0,"RS","Rural San Luis Bay-Inland S"],["725 Calle San Luis Rey","Arroyo Grande","93420",35.166996,-120.52004,4,4,3537,114998.4,3150000,"homedetails/725-Calle-San-Luis-Rey-Arroyo-Grande-CA-93420/147177958_zpid","",0,"m",null,null,0,0,"AG","Rural Huasna-Lopez"],["3515 Camino Purisima","Arroyo Grande","93420",35.16726,-120.51863,5,5,4085,76665.6,3150000,"homedetails/3515-Camino-Purisima-Arroyo-Grande-CA-93420/114452335_zpid","",1,"o",null,null,0,0,"AG","Rural Huasna-Lopez"],["1220 Bassi Dr","San Luis Obispo","93405",35.19867,-120.71181,4,5,5907,115434.0,3199000,"homedetails/1220-Bassi-Dr-San-Luis-Obispo-CA-93405/15448690_zpid","",1,"o",null,null,0,0,"RR","Rural San Luis Bay-Inland N"],["6710 Tierras Altas Ln","San Luis Obispo","93405",35.1905,-120.70239,4,6,4223,16500.0,3200000,"homedetails/6710-Tierras-Altas-Ln-San-Luis-Obispo-CA-93405/465975650_zpid","",0,"m",null,null,0,0,"RS","Avila Beach URL"],["1360 Red Brome Pl","Arroyo Grande","93420",35.19012,-120.54232,4,4,4034,29620.0,3275000,"homedetails/1360-Red-Brome-Pl-Arroyo-Grande-CA-93420/15423852_zpid","",0,"o",null,null,0,0,"AG","Rural San Luis Obispo S"],["1138 Marsh St","San Luis Obispo","93401",35.281776,-120.658104,3,5,3376,2200.0,3300000,"homedetails/1138-Marsh-St-San-Luis-Obispo-CA-93401/157228937_zpid","",1,"m",null,"City of San Luis Obispo",0,0,null,null],["1498 Oconnor Way","San Luis Obispo","93405",35.3052,-120.728,4,3,2400,8232840.0,3450000,"homedetails/1498-Oconnor-Way-San-Luis-Obispo-CA-93405/2139749113_zpid","",0,"o",null,null,0,0,"AG","Rural San Luis Obispo N"],["4340 Prefumo Canyon Rd","San Luis Obispo","93405",35.254753,-120.76145,4,5,4463,225205.2,3500000,"homedetails/4340-Prefumo-Canyon-Rd-San-Luis-Obispo-CA-93405/245537158_zpid","",0,"o",null,null,0,0,"RL","Rural San Luis Obispo N"],["875 Bassi Dr","San Luis Obispo","93405",35.198914,-120.70724,5,3,3752,105415.2,3500000,"homedetails/875-Bassi-Dr-San-Luis-Obispo-CA-93405/15448695_zpid","",0,"m",null,null,0,0,"RR","Rural San Luis Bay-Inland N"],["111 Twin Ridge Dr","San Luis Obispo","93405",35.306004,-120.68718,4,4,4162,15000.0,3750000,"homedetails/111-Twin-Ridge-Dr-San-Luis-Obispo-CA-93405/15427618_zpid","",0,"o",null,"City of San Luis Obispo",0,0,null,null],["372 Grace Ln","Arroyo Grande","93420",35.128094,-120.588394,4,5,4500,60548.4,3850000,"homedetails/372-Grace-Ln-Arroyo-Grande-CA-93420/338132215_zpid","",0,"n",null,"City of Arroyo Grande",0,0,null,null],["2520 Nightshade Pl","Arroyo Grande","93420",35.186043,-120.54316,5,5,4779,45302.4,3850000,"homedetails/2520-Nightshade-Pl-Arroyo-Grande-CA-93420/15423864_zpid","",0,"o",null,null,0,0,"AG","Rural San Luis Obispo S"],["6835 Avila Valley Dr","San Luis Obispo","93405",35.189644,-120.7112,5,5,4740,91911.6,3895000,"homedetails/6835-Avila-Valley-Dr-San-Luis-Obispo-CA-93405/15448891_zpid","",0,"m",null,null,0,0,"RS","Avila Beach URL"],["6645 Fern Canyon Rd","San Luis Obispo","93401",35.18814,-120.68163,2,2,2544,5745625.0,3950000,"homedetails/6645-Fern-Canyon-Rd-San-Luis-Obispo-CA-93401/461229708_zpid","",0,"o",null,null,0,0,"RS","Rural San Luis Bay-Inland N"],["1869 Los Osos Valley Rd","Los Osos","93402",35.299404,-120.81675,3,3,2802,2498479.6,3975000,"homedetails/1869-Los-Osos-Valley-Rd-Los-Osos-CA-93402/15446308_zpid","",0,"m",null,null,1,1,"AG","Rural Estero"],["1266 Costa Brava","Pismo Beach","93449",35.157333,-120.66629,4,4,3600,6547.0,4200000,"homedetails/1266-Costa-Brava-Pismo-Beach-CA-93449/112783298_zpid","",0,"o",null,"City of Pismo Beach",1,0,null,null],["2490 Nightshade Pl","Arroyo Grande","93420",35.186512,-120.544235,4,7,6570,40510.8,4750000,"homedetails/2490-Nightshade-Pl-Arroyo-Grande-CA-93420/15423873_zpid","",0,"o",null,null,0,0,"AG","Rural San Luis Obispo S"],["506 Bella Terra Ct","San Luis Obispo","93401",35.17188,-120.63687,4,5,3929,958755.6,5299995,"homedetails/506-Bella-Terra-Ct-San-Luis-Obispo-CA-93401/351482266_zpid","",0,"o",null,null,0,0,"RL","Rural San Luis Bay-Inland S"],["3970 Orcutt Rd","San Luis Obispo","93401",35.253136,-120.62545,4,4,1062,4626943.2,5600000,"homedetails/3970-Orcutt-Rd-San-Luis-Obispo-CA-93401/119689027_zpid","",0,"o",null,null,0,0,"AG","Rural San Luis Obispo N"],["1604 Tiffany Ranch Rd","Arroyo Grande","93420",35.187138,-120.56292,3,5,5520,446490.0,6500000,"homedetails/1604-Tiffany-Ranch-Rd-Arroyo-Grande-CA-93420/89240286_zpid","",0,"o",null,null,0,0,"RR","Rural San Luis Obispo S"],["1504 Tiffany Ranch Rd","Arroyo Grande","93420",35.18825,-120.56508,6,6,5614,435600.0,6900000,"homedetails/1504-Tiffany-Ranch-Rd-Arroyo-Grande-CA-93420/15422158_zpid","",0,"o",null,null,0,0,"RR","Rural San Luis Obispo S"],["6520 Mira Cielo","San Luis Obispo","93401",35.207256,-120.60639,6,11,11096,195584.4,11995000,"homedetails/6520-Mira-Cielo-San-Luis-Obispo-CA-93401/124745880_zpid","",0,"o",null,null,0,0,"AG","Rural San Luis Obispo S"]];
+const COMPS = [["San Luis Obispo", 39, 677, 74, 688], ["Arroyo Grande", 22, 502, 41, 628], ["Grover Beach", 17, 533, 21, 557], ["Pismo Beach", 7, 566, 21, 849], ["Los Osos", 10, 605, 18, 578], ["Oceano", 2, 750, 7, 618], ["Avila Beach", 0, null, 6, 1006]];
+const ACRE = 43560, DT=[35.2803,-120.6625];
+function miles(lat,lon){const R=3958.8,p=Math.PI/180,a=Math.sin((lat-DT[0])*p/2)**2+Math.cos(lat*p)*Math.cos(DT[0]*p)*Math.sin((lon-DT[1])*p/2)**2;return 2*R*Math.asin(Math.sqrt(a));}
+const L = RAW.map((r,i)=>({i,addr:r[0],city:r[1],zip:r[2],lat:r[3],lon:r[4],beds:r[5],baths:r[6],sqft:r[7],lot:r[8],price:r[9],path:r[10],flag:r[11],cut:r[12],dom:r[13],rent:r[14],gcity:r[15],cz:r[16],lob:r[17],luc:r[18],lucd:r[19],mi:miles(r[3],r[4])}));
+const LUN={RSF:'Residential Single Family',RS:'Residential Suburban',RR:'Residential Rural',RMF:'Residential Multi-Family',AG:'Agriculture',RL:'Rural Lands',CR:'Commercial Retail'};
+const CK={'City of San Luis Obispo':'slo','City of Arroyo Grande':'ag','City of Grover Beach':'gb','City of Pismo Beach':'pb'};
+
+function juris(r){
+  const cz=r.cz?'in the coastal zone':'outside the coastal zone';
+  if(r.gcity) return {k:CK[r.gcity]||'city',name:r.gcity+', '+cz};
+  if(r.luc==='City') return {k:'pb',name:'City of Pismo Beach (at the city limit line), '+cz};
+  return {k:r.lob?'lo':(r.cz?'coc':'co'),name:'Unincorporated county, '+cz+'. Land use category '+r.luc+(LUN[r.luc]?' ('+LUN[r.luc]+')':'')+', '+r.lucd};
+}
+function adu(r){
+  const j=juris(r), n=[]; let rate, cls;
+  const lot=r.lot;
+  if(r.flag==='plan'){
+    return {rate:'Unknown',cls:'unknown',j,notes:['This is a builder floor plan with no lot assigned on Zillow. ADU potential depends on which lot it goes on.','New subdivisions here have small lots, so a conversion ADU or JADU inside the house is the more likely route.']};
+  }
+  if(j.k==='lo'){
+    n.push('This parcel is inside the Los Osos Groundwater Basin on the county map. County Planning lists that basin as an area where ADUs are excluded, and its Los Osos page says ADUs are not currently allowable under the coastal ordinance. Treat an ADU here as not available unless the County confirms a change.');
+    if(lot) n.push('Lot is '+fmtLot(lot)+'. If the exclusion is lifted, size alone would rate this lot as "'+sizeRate(lot)[0]+'".');
+    return {rate:'Not allowed now',cls:'blocked',j,notes:n};
+  }
+  if(!lot){ rate='Unknown'; cls='unknown'; n.push('Zillow shows no lot size for this listing, so the lot cannot be screened.'); }
+  else{
+    [rate,cls]=sizeRate(lot);
+    if(lot<2500){
+      n.push('Lot is '+fmtLot(lot)+', which leaves little or no yard for a detached unit. A conversion ADU or a JADU (up to 500 sqft inside the house) is the realistic path.');
+      if(lot<=r.sqft*1.15) n.push('Lot area is close to the living area, which suggests an attached or planned-development home. Check the CC&Rs and what the parcel actually includes.');
+    } else if(lot<5000){
+      n.push('Lot is '+fmtLot(lot)+'. State law protects an 800 sqft ADU with 4 ft side and rear setbacks, but whether one fits depends on the existing footprint, parking, and slope. A JADU or garage conversion is the lower-risk option.');
+    } else if(lot<10000){
+      n.push('Lot is '+fmtLot(lot)+'. A detached ADU of up to 800 sqft is plausible on a lot this size, and a JADU inside the house can be added alongside it.');
+    } else if(lot<ACRE){
+      n.push('Lot is '+fmtLot(lot)+'. There should be room for a detached ADU plus a JADU, subject to slope and access.');
+    } else {
+      n.push('Lot is '+fmtLot(lot)+'. Space is not the constraint. Water, septic, slope, and agricultural or open-space rules will decide what is allowed.');
+    }
+  }
+  if(j.k==='slo'){
+    n.push('City of SLO: ADUs up to 850 sqft (studio or one bedroom) or 1,000 sqft (two or more bedrooms), with 4 ft side and rear setbacks and no added parking.'+((lot&&lot>=12000)?' At 12,000 sqft or more, an R-1 lot can ask for up to 1,200 sqft by Director\'s action.':''));
+  } else if(j.k==='co'||j.k==='coc'){
+    n.push('County rules allow up to 3 ADUs on a single-family parcel, and '+r.luc+' is one of the land use categories where County Planning allows them. Expect will-serve letters for community water and sewer, or well and septic tests on rural parcels.');
+  } else if(j.k==='pb'){
+    n.push('Pismo Beach has its own ADU chapter (17.117) with no minimum parcel size.');
+  } else if(j.k==='gb'){
+    n.push('Grover Beach applies its own ADU ordinance on top of the state floor.');
+  } else if(j.k==='ag'){
+    n.push('Arroyo Grande applies its own ADU ordinance on top of the state floor.');
+  }
+  n.push(r.cz?'The parcel is inside the Coastal Commission coastal zone, so expect coastal review or noticing on top of the building permit.':'The parcel is outside the coastal zone, so no coastal permit is expected.');
+  if(r.gcity) n.push('Jurisdiction and coastal zone come from county map layers. The city zoning district was not checked, so confirm it on the city zoning map.');
+  if(/^\d+-\d+ /.test(r.addr)) n.push('The address is a range, which suggests more than one unit may already be on the lot. Confirm what exists before counting on another.');
+  if(r.flag==='new') n.push('Listed as new construction by a builder. Check whether the plan already includes or forecloses an ADU.');
+  return {rate,cls,j,notes:n};
+}
+function sizeRate(lot){ return lot<2500?['Conversion only','conv']:lot<5000?['Tight','tight']:lot<10000?['Plausible','plausible']:['Roomy','roomy']; }
+
+const $=id=>document.getElementById(id);
+const usd=n=>(n<0?'-':'')+'$'+Math.round(Math.abs(n)).toLocaleString('en-US');
+const usd2=n=> n==null?null:(Math.abs(n)>=100?usd(n):(n<0?'-':'')+'$'+Math.abs(n).toFixed(2));
+function fmtLot(l){ return l>=ACRE? (l/ACRE).toFixed(l>=10*ACRE?1:2)+' ac' : Math.round(l).toLocaleString('en-US')+' sqft'; }
+function A(){ return {down:+$('down').value||0, rate:+$('rate').value||0, tax:+$('tax').value||0, ins:+$('ins').value||0, struct:+$('struct').value||0}; }
+function monthly(price,a){
+  const loan=Math.max(0,price-a.down), m=a.rate/1200, n=360;
+  const pi = loan===0?0:(m===0?loan/n:loan*m/(1-Math.pow(1+m,-n)));
+  return {pi, tax:price*a.tax/1200, ins:price*a.ins/1200, loan, total:pi+price*a.tax/1200+price*a.ins/1200};
+}
+function calc(r,a){
+  const m=monthly(r.price,a);
+  return {psf:r.price/r.sqft, plot:r.lot?r.price/r.lot:null, land:r.lot?(r.price-a.struct*r.sqft)/r.lot:null, pbed:r.beds?r.price/r.beds:null, mo:m.total, mosf:m.total/r.sqft, molot:r.lot?m.total/r.lot:null, mobed:r.beds?m.total/r.beds:null, gap:r.rent?r.rent-m.total:null, m};
+}
+L.forEach(r=>{ r.adu=adu(r); });
+
+let stars=new Set();
+try{ stars=new Set(JSON.parse(localStorage.getItem('slo-stars')||'[]')); }catch(e){}
+function saveStars(){ try{ localStorage.setItem('slo-stars',JSON.stringify([...stars])); }catch(e){} }
+
+const COLS=[
+ {k:'star',t:'★',l:1,v:r=>stars.has(r.path)?0:1},
+ {k:'addr',t:'Address',l:1,v:r=>r.addr},
+ {k:'price',t:'Price',v:r=>r.price},
+ {k:'beds',t:'Bd / Ba',v:r=>r.beds},
+ {k:'sqft',t:'House sqft',v:r=>r.sqft},
+ {k:'lot',t:'Lot',v:r=>r.lot},
+ {k:'mi',t:'Miles to downtown',v:r=>r.mi},
+ {k:'psf',t:'$/sqft house',g:1,v:r=>r.c.psf},
+ {k:'plot',t:'$/sqft lot',v:r=>r.c.plot},
+ {k:'land',t:'Land $/sqft after structure',v:r=>r.c.land},
+ {k:'pbed',t:'$/bedroom',v:r=>r.c.pbed},
+ {k:'mo',t:'Monthly',g:1,v:r=>r.c.mo},
+ {k:'mosf',t:'$/mo per sqft house',v:r=>r.c.mosf},
+ {k:'molot',t:'$/mo per sqft lot',v:r=>r.c.molot},
+ {k:'mobed',t:'$/mo per bedroom',v:r=>r.c.mobed},
+ {k:'rent',t:'Rent Zestimate',g:1,v:r=>r.rent},
+ {k:'gap',t:'Rent minus monthly',v:r=>r.c.gap},
+ {k:'adu',t:'ADU screen',g:1,l:1,v:r=>({roomy:5,plausible:4,tight:3,conv:2,unknown:1,blocked:0})[r.adu.cls]},
+ {k:'z',t:'Zillow',l:1,ns:1}
+];
+let sortK='price', sortD=1, selI=null, shown=[];
+
+$('hdr').innerHTML=COLS.map(c=>'<th scope="col" data-k="'+c.k+'" class="'+(c.l?'l ':'')+(c.g?'g':'')+'">'+(c.ns?'<span style="display:block;padding:8px 10px">'+c.t+'</span>':'<button type="button"'+(c.k==='star'?' aria-label="Sort starred first"':'')+'>'+c.t+'</button>')+'</th>').join('');
+$('hdr').addEventListener('click',e=>{const th=e.target.closest('th'); if(!th)return; const k=th.dataset.k; if(k==='z')return; if(k===sortK)sortD=-sortD; else{sortK=k;sortD=1;} render();});
+[...new Set(L.map(r=>r.city))].sort().forEach(c=>{const o=document.createElement('option');o.textContent=c;$('city').appendChild(o);});
+['down','rate','tax','ins','struct','q','city','maxp','aduf','stat','staronly'].forEach(id=>$(id).addEventListener('input',render));
+
+const dash='<span class="dash">n/a</span>';
+function tags(r){ return (r.flag==='plan'?'<span class="tag">floor plan</span>':r.flag==='new'?'<span class="tag">new build</span>':'')+(r.cut?'<span class="tag cut">price cut</span>':'')+(r.dom==='n'?'<span class="tag fresh">30 days or less</span>':r.dom==='o'?'<span class="tag old">90+ days</span>':''); }
+function zurl(r){return 'https://www.zillow.com/'+r.path+'?utm_source=claude&utm_campaign=claudeconnector';}
+function render(){
+  const a=A(); L.forEach(r=>r.c=calc(r,a));
+  const q=$('q').value.trim().toLowerCase(), city=$('city').value, maxp=+$('maxp').value||Infinity, af=$('aduf').value, sf=$('stat').value, so=$('staronly').checked;
+  let rows=L.filter(r=>(!q||(r.addr+' '+r.city).toLowerCase().includes(q))&&(!city||r.city===city)&&r.price<=maxp&&(!af||r.adu.rate===af)&&(!so||stars.has(r.path))&&(!sf||(sf==='cut'&&r.cut)||(sf==='new'&&r.dom==='n')||(sf==='old'&&r.dom==='o')||(sf==='rent'&&r.rent)));
+  const col=COLS.find(c=>c.k===sortK);
+  rows.sort((x,y)=>{const u=col.v(x),v=col.v(y); if(u==null&&v==null)return 0; if(u==null)return 1; if(v==null)return -1; return (u<v?-1:u>v?1:0)*sortD;});
+  shown=rows;
+  document.querySelectorAll('#hdr th').forEach(th=>{ if(th.dataset.k===sortK) th.setAttribute('aria-sort',sortD>0?'ascending':'descending'); else th.removeAttribute('aria-sort'); });
+  $('count').textContent=rows.length+' of '+L.length+' listings'+(stars.size?', '+stars.size+' starred':'');
+  $('rows').innerHTML=rows.map(r=>{const c=r.c, st=stars.has(r.path);
+    return '<tr tabindex="0" data-i="'+r.i+'"'+(r.i===selI?' class="sel"':'')+'>'+
+    '<td class="l"><button type="button" class="star'+(st?' on':'')+'" aria-pressed="'+st+'" aria-label="'+(st?'Unstar ':'Star ')+r.addr+'">'+(st?'★':'☆')+'</button></td>'+
+    '<td class="l"><span class="addr">'+r.addr+'</span>'+tags(r)+'<div class="sub">'+r.city+' '+r.zip+'</div></td>'+
+    '<td class="num">'+usd(r.price)+'</td>'+
+    '<td class="num">'+r.beds+' / '+r.baths+'</td>'+
+    '<td class="num">'+r.sqft.toLocaleString('en-US')+'</td>'+
+    '<td class="num">'+(r.lot?fmtLot(r.lot):dash)+'</td>'+
+    '<td class="num">'+r.mi.toFixed(1)+'</td>'+
+    '<td class="num g">'+usd2(c.psf)+'</td>'+
+    '<td class="num">'+(c.plot==null?dash:usd2(c.plot))+'</td>'+
+    '<td class="num">'+(c.land==null?dash:usd2(c.land))+'</td>'+
+    '<td class="num">'+(c.pbed==null?dash:usd(c.pbed))+'</td>'+
+    '<td class="num g">'+usd(c.mo)+'</td>'+
+    '<td class="num">$'+c.mosf.toFixed(2)+'</td>'+
+    '<td class="num">'+(c.molot==null?dash:'$'+c.molot.toFixed(c.molot<0.1?3:2))+'</td>'+
+    '<td class="num">'+(c.mobed==null?dash:usd(c.mobed))+'</td>'+
+    '<td class="num g">'+(r.rent?usd(r.rent):dash)+'</td>'+
+    '<td class="num">'+(c.gap==null?dash:'<span class="'+(c.gap>=0?'pos':'neg')+'">'+(c.gap>=0?'+':'')+usd(c.gap)+'</span>')+'</td>'+
+    '<td class="l g"><span class="pill p-'+r.adu.cls+'">'+r.adu.rate+'</span></td>'+
+    '<td class="l"><a class="zl" target="_blank" rel="noopener" href="'+zurl(r)+'" aria-label="Open '+r.addr+' on Zillow">Zillow</a></td></tr>';}).join('') || '<tr><td colspan="19" class="l">No listings match these filters.</td></tr>';
+  if(selI!=null) fillCost(L[selI]);
+  drawScatter();
+}
+$('rows').addEventListener('click',e=>{
+  if(e.target.closest('a'))return;
+  const sb=e.target.closest('.star');
+  if(sb){ const r=L[+sb.closest('tr').dataset.i]; if(stars.has(r.path))stars.delete(r.path); else stars.add(r.path); saveStars(); render(); return; }
+  const tr=e.target.closest('tr[data-i]'); if(tr) openD(+tr.dataset.i);
+});
+$('rows').addEventListener('keydown',e=>{ if(e.target.closest('a,button'))return; if(e.key==='Enter'||e.key===' '){const tr=e.target.closest('tr[data-i]'); if(tr){e.preventDefault(); openD(+tr.dataset.i);} }});
+
+/* scatter: lot size vs price, colored and shaped by ADU screen */
+const GRP={roomy:0,plausible:0,tight:1,conv:1,blocked:2,unknown:3};
+const GNAME=['Roomy or plausible','Tight or conversion only','Not allowed now'];
+let pts=[];
+function css(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim();}
+function mark(g,x,y,k,s){ g.beginPath(); if(k===0)g.arc(x,y,s,0,7); else if(k===1){g.moveTo(x,y-s*1.2);g.lineTo(x+s*1.1,y+s*0.9);g.lineTo(x-s*1.1,y+s*0.9);g.closePath();} else g.rect(x-s*0.9,y-s*0.9,s*1.8,s*1.8); }
+function drawScatter(){
+  const cv=$('sc'), box=cv.parentNode, W=Math.max(320,box.clientWidth), H=Math.min(460,Math.max(300,W*0.42)), d=window.devicePixelRatio||1;
+  cv.width=W*d; cv.height=H*d; cv.style.height=H+'px';
+  const g=cv.getContext('2d'); g.setTransform(d,0,0,d,0,0); g.clearRect(0,0,W,H);
+  const m={l:64,r:16,t:12,b:40}, x0=Math.log10(700), x1=Math.log10(250*ACRE), y0=Math.log10(450000), y1=Math.log10(13000000);
+  const X=v=>m.l+(Math.log10(v)-x0)/(x1-x0)*(W-m.l-m.r), Y=v=>H-m.b-(Math.log10(v)-y0)/(y1-y0)*(H-m.t-m.b);
+  g.font='12px "IBM Plex Sans",sans-serif'; g.lineWidth=1;
+  [[1000,'1,000'],[2500,'2,500'],[5000,'5,000'],[10000,'10,000 sqft'],[ACRE,'1 ac'],[5*ACRE,'5 ac'],[20*ACRE,'20 ac'],[100*ACRE,'100 ac']].forEach(t=>{const x=X(t[0]); g.strokeStyle=css('--line'); g.beginPath(); g.moveTo(x,m.t); g.lineTo(x,H-m.b); g.stroke(); g.fillStyle=css('--muted'); g.textAlign='center'; g.textBaseline='top'; if(W>640||t[0]!==2500&&t[0]!==5*ACRE) g.fillText(t[1],x,H-m.b+6);});
+  [[5e5,'$500k'],[75e4,'$750k'],[1e6,'$1M'],[15e5,'$1.5M'],[2e6,'$2M'],[3e6,'$3M'],[5e6,'$5M'],[1e7,'$10M']].forEach(t=>{const y=Y(t[0]); g.strokeStyle=css('--line'); g.beginPath(); g.moveTo(m.l,y); g.lineTo(W-m.r,y); g.stroke(); g.fillStyle=css('--muted'); g.textAlign='right'; g.textBaseline='middle'; g.fillText(t[1],m.l-8,y);});
+  g.fillStyle=css('--muted'); g.textAlign='center'; g.textBaseline='bottom'; g.fillText('Lot size (log scale)',m.l+(W-m.l-m.r)/2,H-2);
+  const C=[css('--s1'),css('--s2'),css('--s3'),css('--muted')];
+  pts=[];
+  shown.filter(r=>r.lot).sort((a,b)=>GRP[a.adu.cls]-GRP[b.adu.cls]).forEach(r=>{const k=GRP[r.adu.cls], x=X(r.lot), y=Y(r.price); pts.push({x,y,r});
+    mark(g,x,y,k>2?0:k,5); g.fillStyle=C[k]; g.globalAlpha=0.85; g.fill(); g.globalAlpha=1; g.strokeStyle=css('--panel'); g.lineWidth=1.5; g.stroke();
+    if(stars.has(r.path)||r.i===selI){ g.beginPath(); g.arc(x,y,10,0,7); g.strokeStyle=css('--ink'); g.lineWidth=1.5; g.stroke(); }
+  });
+}
+(function(){
+  const cv=$('sc'), tip=$('tip');
+  function near(e){const b=cv.getBoundingClientRect(), x=e.clientX-b.left, y=e.clientY-b.top; let best=null,bd=18*18; pts.forEach(p=>{const q=(p.x-x)**2+(p.y-y)**2; if(q<bd){bd=q;best=p;}}); return best;}
+  cv.addEventListener('mousemove',e=>{const p=near(e); if(!p){tip.style.display='none';cv.style.cursor='default';return;} cv.style.cursor='pointer'; const r=p.r; tip.innerHTML='<b>'+r.addr+'</b><br>'+r.city+'<br>'+usd(r.price)+', '+fmtLot(r.lot)+'<br>'+usd2(r.c.plot)+' per sqft of lot<br>ADU screen: '+r.adu.rate; tip.style.display='block'; const bw=cv.parentNode.clientWidth; tip.style.left=Math.min(p.x+14,bw-230)+'px'; tip.style.top=Math.max(0,p.y-10)+'px';});
+  cv.addEventListener('mouseleave',()=>{tip.style.display='none';});
+  cv.addEventListener('click',e=>{const p=near(e); if(p) openD(p.r.i);});
+  window.addEventListener('resize',drawScatter);
+})();
+
+/* comps */
+$('comps').innerHTML=COMPS.map(c=>'<tr><td class="l">'+c[0]+'</td><td class="num">'+(c[2]==null?'n/a':usd(c[2]))+'</td><td class="num">'+c[1]+'</td><td class="num">'+usd(c[4])+'</td><td class="num">'+c[3]+'</td><td class="num">'+(c[2]==null?'n/a':((c[4]/c[2]-1)*100>=0?'+':'')+((c[4]/c[2]-1)*100).toFixed(0)+'%')+'</td></tr>').join('');
+
+/* drawer */
+let lastFocus=null, TILES=false, lmap=null, lsel=null;
+(function(){ const t=new Image(); t.onload=()=>{TILES=true;}; t.onerror=()=>{}; t.src='https://tile.openstreetmap.org/10/168/403.png'; })();
+function fact(b,s){return '<div class="fact"><b class="num">'+b+'</b><span>'+s+'</span></div>';}
+function fillCost(r){
+  const c=r.c, m=c.m;
+  $('dcost').innerHTML=
+    fact(usd2(c.psf),'per sqft of house')+
+    fact(c.plot==null?'n/a':usd2(c.plot),'per sqft of lot')+
+    fact(c.land==null?'n/a':usd2(c.land),'land per sqft after structure value')+
+    fact(c.pbed==null?'n/a':usd(c.pbed),'per bedroom')+
+    fact(usd(c.mo),'per month')+
+    fact('$'+c.mosf.toFixed(2),'per month per sqft of house')+
+    fact(c.molot==null?'n/a':'$'+c.molot.toFixed(c.molot<0.1?3:2),'per month per sqft of lot')+
+    fact(c.mobed==null?'n/a':usd(c.mobed),'per month per bedroom')+
+    fact(usd(m.loan),'loan after down payment')+
+    fact(usd(m.pi),'principal and interest')+
+    fact(usd(m.tax+m.ins),'tax and insurance')+
+    (r.rent?fact(usd(r.rent),'Rent Zestimate per month')+fact((c.gap>=0?'+':'')+usd(c.gap),'rent minus monthly cost'):'');
+}
+function openD(i){
+  const r=L[i]; selI=i; lastFocus=document.activeElement;
+  $('dtitle').textContent=r.addr; $('dsub').innerHTML=r.city+', CA '+r.zip+' '+tags(r);
+  $('dprice').textContent=usd(r.price);
+  $('dfacts').innerHTML=fact(r.beds,'bedrooms')+fact(r.baths,'bathrooms')+fact(r.sqft.toLocaleString('en-US'),'sqft living area')+fact(r.lot?fmtLot(r.lot):'n/a','lot')+fact(r.mi.toFixed(1)+' mi','straight line to downtown')+fact(r.dom==='n'?'30 days or less':r.dom==='o'?'90+ days':'31 to 89 days','on Zillow')+fact(r.cut?'Yes':'No','price cut flagged')+fact(r.flag==='plan'?'Builder plan':r.flag==='new'?'New build':'For sale','status');
+  fillCost(r);
+  $('zlink').href=zurl(r);
+  $('glink').href='https://www.google.com/maps/search/?api=1&query='+r.lat+','+r.lon;
+  $('dpill').innerHTML='<span class="pill p-'+r.adu.cls+'">'+r.adu.rate+'</span>';
+  $('djuris').textContent=r.adu.j.name;
+  $('dadu').innerHTML=r.adu.notes.map(t=>'<li>'+t+'</li>').join('');
+  $('drawer').classList.add('on'); $('scrim').classList.add('on'); $('drawer').setAttribute('aria-hidden','false');
+  const live=TILES&&window.LF;
+  $('lmap').style.display=live?'block':'none'; $('sketch').style.display=live?'none':'block';
+  if(live){
+    if(!lmap){ lmap=LF.map('lmap',{scrollWheelZoom:false}); LF.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(lmap);
+      L.forEach(o=>{ LF.circleMarker([o.lat,o.lon],{radius:4,weight:1,color:'#0b6e7f',fillOpacity:0.5}).addTo(lmap).bindTooltip(o.addr+', '+usd(o.price)).on('click',()=>openD(o.i)); }); }
+    if(lsel) lsel.remove();
+    lsel=LF.circleMarker([r.lat,r.lon],{radius:10,weight:3,color:'#a3312b',fillColor:'#a3312b',fillOpacity:0.6}).addTo(lmap);
+    lmap.setView([r.lat,r.lon],15); setTimeout(()=>lmap.invalidateSize(),220);
+  } else {
+    drawMap($('mapR'),r,{lon0:-120.92,lon1:-120.49,lat0:35.06,lat1:35.37},true);
+    const dl=0.018, dn=dl/Math.cos(r.lat*Math.PI/180)*560/460;
+    drawMap($('mapZ'),r,{lon0:r.lon-dn,lon1:r.lon+dn,lat0:r.lat-dl,lat1:r.lat+dl},false);
+  }
+  document.querySelectorAll('#rows tr').forEach(tr=>tr.classList.toggle('sel',+tr.dataset.i===i));
+  $('drawer').querySelector('.dbody').scrollTop=0; $('close').focus(); drawScatter();
+}
+function closeD(){ $('drawer').classList.remove('on'); $('scrim').classList.remove('on'); $('drawer').setAttribute('aria-hidden','true'); if(lastFocus&&lastFocus.focus) lastFocus.focus(); }
+$('close').addEventListener('click',closeD); $('scrim').addEventListener('click',closeD);
+document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&$('drawer').classList.contains('on')) closeD(); });
+
+const COAST=[[35.40,-120.868],[35.33,-120.872],[35.30,-120.882],[35.275,-120.893],[35.255,-120.900],[35.235,-120.886],[35.21,-120.858],[35.185,-120.825],[35.165,-120.785],[35.158,-120.762],[35.170,-120.752],[35.177,-120.737],[35.175,-120.718],[35.170,-120.701],[35.160,-120.690],[35.153,-120.680],[35.146,-120.662],[35.139,-120.646],[35.125,-120.639],[35.10,-120.632],[35.02,-120.634]];
+const TOWNS=[['Downtown SLO',35.2803,-120.6625,1],['Cal Poly',35.3050,-120.6625],['Los Osos',35.311,-120.832],['Avila Beach',35.180,-120.732,0,1],['Pismo Beach',35.1428,-120.6413,0,1],['Grover Beach',35.1216,-120.6213,0,1],['Arroyo Grande',35.1186,-120.5908],['Oceano',35.0989,-120.6124],['Edna',35.203,-120.613]];
+function drawMap(cv,r,b,region){
+  const col=css, g=cv.getContext('2d'), W=cv.width, H=cv.height;
+  const X=lon=>(lon-b.lon0)/(b.lon1-b.lon0)*W, Y=lat=>(b.lat1-lat)/(b.lat1-b.lat0)*H;
+  g.fillStyle=col('--land'); g.fillRect(0,0,W,H);
+  g.beginPath(); g.moveTo(X(-121.5),Y(COAST[0][0])); COAST.forEach(p=>g.lineTo(X(p[1]),Y(p[0]))); g.lineTo(X(-121.5),Y(COAST[COAST.length-1][0])); g.closePath(); g.fillStyle=col('--sea'); g.fill();
+  g.font='500 24px "IBM Plex Sans",sans-serif'; g.textBaseline='middle'; g.textAlign='left';
+  TOWNS.forEach(t=>{ const x=X(t[2]),y=Y(t[1]); if(x<-40||x>W+40||y<-20||y>H+20)return; g.fillStyle=col('--muted'); if(t[3]){ g.fillStyle=col('--ink'); g.fillRect(x-7,y-7,14,14);} else { g.beginPath(); g.arc(x,y,4,0,7); g.fill(); } g.fillStyle=t[3]?col('--ink'):col('--muted'); const w=g.measureText(t[0]).width; g.fillText(t[0], (t[4]||x+12+w>W)? x-12-w : x+12, y); });
+  g.fillStyle=col('--accent'); g.globalAlpha=region?0.45:0.6;
+  L.forEach(o=>{ if(o.i===r.i)return; const x=X(o.lon),y=Y(o.lat); if(x<0||x>W||y<0||y>H)return; g.beginPath(); g.arc(x,y,region?5:9,0,7); g.fill(); });
+  g.globalAlpha=1;
+  const x=X(r.lon), y=Y(r.lat);
+  g.beginPath(); g.arc(x,y,region?24:30,0,7); g.strokeStyle=col('--crit'); g.lineWidth=3; g.stroke();
+  g.beginPath(); g.arc(x,y,region?9:11,0,7); g.fillStyle=col('--crit'); g.fill(); g.lineWidth=2; g.strokeStyle=col('--panel'); g.stroke();
+  const kmPerLon=111.32*Math.cos(((b.lat0+b.lat1)/2)*Math.PI/180), mi=region?5:0.5, px=mi*1.609344/kmPerLon/(b.lon1-b.lon0)*W;
+  g.strokeStyle=col('--ink'); g.fillStyle=col('--ink'); g.lineWidth=2; g.beginPath(); g.moveTo(16,H-22); g.lineTo(16+px,H-22); g.moveTo(16,H-30); g.lineTo(16,H-14); g.moveTo(16+px,H-30); g.lineTo(16+px,H-14); g.stroke();
+  g.font='500 22px "IBM Plex Sans",sans-serif'; g.fillText(mi+' mi',16+px+10,H-22);
+  g.fillText('N ↑',W-56,26);
+}
+render();
+
+</script>
+</body>
+</html>
